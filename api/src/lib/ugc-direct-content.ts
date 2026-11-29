@@ -73,8 +73,14 @@ async function addVideoFile(env: Env, profile: { id: string; creator_id: string;
     .bind(id, profile.creator_id, profile.id, DIRECT_VIDEO_BASE + id, at, now,
       JSON.stringify({ discovery: 'instagram_direct_file', sender: profile.h, source_message_at: at, author_verified: true, our_product: true, product_seen: seen.product_seen ?? null, summary: seen.summary ?? null, kind: seen.kind ?? null, face_visible: seen.face_visible ?? null, in_use: seen.in_use ?? null, reviewer: 'erp-content-check' }),
       new Date(now).toISOString()).run();
-  return Number(r.meta?.changes ?? 0) > 0;
+  const added = Number(r.meta?.changes ?? 0) > 0;
+  // Owner 2026-11-29 (gorbuntsova_psy): a finished video with our product, author verified, is her delivered
+  // work. It moves her stage exactly as a verified publication does (ugc-content-review); a manual stage wins.
+  if (added) await env.DB.prepare(POSTED_STAGE).bind(profile.creator_id, now).run();
+  return added;
 }
+
+export const POSTED_STAGE = "UPDATE ugc_creators SET lifecycle_stage='posted',updated_at=?2 WHERE id=?1 AND COALESCE(lifecycle_stage,'') IN ('','replied','agreed','cart','paid','ordered','creation','silent') AND NOT EXISTS (SELECT 1 FROM crm_sync_state WHERE key='manual_stage:'||?1 AND json_valid(value) AND json_type(value,'$.to')='text' AND json_type(value,'$.at') IN ('integer','real'))";
 
 type Recorded = { links: number; videos: number };
 

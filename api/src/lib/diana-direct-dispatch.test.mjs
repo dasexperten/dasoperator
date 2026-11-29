@@ -42,3 +42,10 @@ test('terminal batch without receipts flags each unresolved signal for review',a
  const f=fixture(t);f.set('diana_round_alarm:second',{cid:'second',message_id:'m2',event_id:'message:m2',at:new Date(at).toISOString()});await dispatchDianaDirect(f.env,undefined,at);f.env.DIANA_DIRECT.get=async()=>({status:async()=>({status:'errored'})});await dispatchDianaDirect(f.env,undefined,at+181000);
  for(const id of ['message:m1','message:m2']){const row=f.sql.prepare('SELECT value FROM crm_sync_state WHERE key=?').get('diana_direct_event:'+id);assert.equal(JSON.parse(row.value).status,'needs_review');}assert.equal(f.created.length,1);
 });
+test('Owner 2026-11-29: at night the Gold welcome leaves at once, an ordinary message waits for 06:00',async t=>{
+ const night=Date.parse('2026-11-29T05:44:00+04:00');
+ const f=fixture(t);assert.equal((await dispatchDianaDirect(f.env,undefined,night)).reason,'outside_direct_hours');assert.equal(f.created.length,0);
+ f.set('diana_action_pending:action:gold1',{handle:'creator',cid:'chat-gold',message_id:'g1',event_id:'action:gold1',task:'gold_welcome',at:new Date(night).toISOString(),reason:'diana_action_pending'});
+ const out=await dispatchDianaDirect(f.env,undefined,night);
+ assert.equal(out.dispatched,true);assert.deepEqual(f.created[0].params.events.map(e=>e.event_id),['action:gold1']);
+});

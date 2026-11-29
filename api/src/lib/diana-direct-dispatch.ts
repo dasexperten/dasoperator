@@ -6,7 +6,9 @@ import {directAnswerHours} from './diana-work-window.mjs';
 
 // The detector supplies IDs only. Content is fetched by the Workflow itself.
 export async function dispatchDianaDirect(env:Env,priorityEventId?:string,now=Date.now()){
- if(!directAnswerHours(now))return {dispatched:false,reason:'outside_direct_hours'};
+ // Owner 2026-11-29: the Owner's Gold click is a trigger, not a reminder: the welcome leaves at once, any hour.
+ // Outside Direct hours only Gold welcomes go; everything else still waits for 06:00.
+ const night=!directAnswerHours(now);
  const active=await env.DB.prepare("SELECT value,updated_at FROM crm_sync_state WHERE key='diana_direct_active'").first<{value:string;updated_at:number}>();
  if(active){
   if(now-Number(active.updated_at)<180000)return {dispatched:false,reason:'diana_cloud_working'};
@@ -27,8 +29,9 @@ export async function dispatchDianaDirect(env:Env,priorityEventId?:string,now=Da
  const nudge=(e:any)=>e.task==='lead_nudge'&&String(e.event_id).startsWith('action:')&&String(e.queue_key).startsWith('diana_action_pending:')&&typeof e.cid==='string';
  const gold=(e:any)=>(e.task==='gold_welcome'||nudge(e))&&String(e.event_id).startsWith('action:')&&String(e.queue_key).startsWith('diana_action_pending:')&&typeof e.cid==='string';
  const choice=(e:any)=>e.task==='owner_choice'&&typeof e.question_id==='string'&&String(e.event_id).startsWith('action:')&&String(e.queue_key).startsWith('diana_action_pending:')&&typeof e.cid==='string';
- const pending=(await pendingDianaMessages(env,now)).filter((e:any)=>notice(e)||choice(e)||gold(e)||
+ let pending=(await pendingDianaMessages(env,now)).filter((e:any)=>notice(e)||choice(e)||gold(e)||
   typeof e.message_id==='string' && e.event_id==='message:'+e.message_id && String(e.queue_key).startsWith('diana_round_alarm:'));
+ if(night){pending=pending.filter((e:any)=>e.task==='gold_welcome'&&gold(e));if(!pending.length)return {dispatched:false,reason:'outside_direct_hours'};}
  pending.sort((a:any,b:any)=>Number(notice(b))-Number(notice(a))||Number(!!b.pay)-Number(!!a.pay)||Number(choice(b))-Number(choice(a))||Number(gold(b))-Number(gold(a))||Number(b.event_id===priorityEventId&&!!priorityEventId)-Number(a.event_id===priorityEventId&&!!priorityEventId)||Date.parse(b.at??0)-Date.parse(a.at??0));
  const ready:{item:any;attempt:number;revisit?:boolean;look?:number}[]=[];let earliest=Infinity;
  for(const item of pending){

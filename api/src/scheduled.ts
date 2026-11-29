@@ -440,9 +440,8 @@ export async function handleScheduled(
     // the 3 / 15 / 30 state is one row per lane, so a step never runs twice in a slot.
     try {
       const { STEPS } = await import('./cron-steps');
-      const { directAnswerHours } = await import('./lib/diana-work-window.mjs');
       for (const w of ['erp-ugc-direct', 'erp-ugc-payouts']) {
-        if (w === 'erp-ugc-direct' && !directAnswerHours(event.scheduledTime || Date.now())) continue;
+        // Owner 2026-11-29: the Direct step runs at night too; it then sends only Gold welcomes.
         // Owner 09.11: payout fallback shares the fixed ten-minute clock.
         if (w === 'erp-ugc-payouts' && new Date(event.scheduledTime || Date.now()).getUTCMinutes() % 10 !== 0) continue;
         const fresh = await env.DB.prepare(

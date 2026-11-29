@@ -43,7 +43,8 @@ export const STEPS: Record<string, Step> = {
   // No message body, generation, image interpretation, reply or model client in ERP Direct.
   'erp-ugc-direct': async (env) => {
     const {directAnswerHours}=await import('./lib/diana-work-window.mjs');
-    if(!directAnswerHours(Date.now()))return JSON.stringify({skipped:true,reason:'outside_direct_hours'});
+    // Owner 2026-11-29: at night only a pending Gold welcome goes out (the Owner's click is a trigger).
+    if(!directAnswerHours(Date.now())){const {dispatchDianaDirect}=await import('./lib/diana-direct-dispatch');return JSON.stringify({night:true,...(await dispatchDianaDirect(env))});}
     const { detectDianaMessages } = await import('./lib/diana-alarm');
     return JSON.stringify(await detectDianaMessages(env));
   },

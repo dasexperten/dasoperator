@@ -2,6 +2,8 @@ import {SHOP, ShopError, digest, now, authorizedShop, getGrant, orderFields, sea
 
 const WEEK = 7 * 86400;
 const YEAR = 365 * 86400;
+// The company's order history begins on 2026-12-01 at 09:33:40 in Vietnam.
+const FIRST_COMPANY_ORDER = 1796092420;
 const stmt = (db, sql, ...args) => db.prepare(sql).bind(...args);
 const json = (value, status = 200) => Response.json(value, {status, headers:{'Cache-Control':'no-store', 'Referrer-Policy':'no-referrer'}});
 const failure = e => e instanceof ShopError ? e.message : 'integration_error';
@@ -81,9 +83,11 @@ async function sync(env) {
         await seal(env,grant),SHOP,id).run();
     }
     const through = now()-60;
-    let start = row.window_start ?? Math.max(0,row.completed_until == null ? through-YEAR : row.completed_until-300);
-    let end = row.window_end ?? Math.min(start+WEEK,through);
-    let page = row.page_token;
+    const resume = row.window_start != null && row.window_start >= FIRST_COMPANY_ORDER;
+    const incrementalStart = row.completed_until == null ? through - YEAR : row.completed_until - 300;
+    let start = resume ? row.window_start : Math.max(FIRST_COMPANY_ORDER, incrementalStart);
+    let end = resume ? row.window_end : Math.min(start + WEEK, through);
+    let page = resume ? row.page_token : null;
     for (let batch=0; batch<8 && end>start; batch++) {
       const query = {shop_cipher:grant.cipher,page_size:'50',sort_field:'update_time',sort_order:'ASC'};
       if (page) query.page_token=page;
@@ -100,7 +104,13 @@ async function sync(env) {
         data.orders = [];
       }
       if (next && next===page) throw new ShopError('repeated_page_token');
-      const writes = data.orders.map(order => stmt(db,UPSERT,...orderFields(order)));
+      const writes = [];
+      for (const order of data.orders) {
+        if (!Number.isSafeInteger(order?.create_time)) throw new ShopError('unexpected_order_format');
+        if (order.create_time < FIRST_COMPANY_ORDER) continue;
+        writes.push(stmt(db,UPSERT,...orderFields(order)));
+      }
+      const eligibleCount = writes.length;
       // D1 batches atomically store page contents and the checkpoint used on retry.
       if (next) {
         writes.push(stmt(db,'UPDATE tiktok_shop_connection SET window_start=?,window_end=?,page_token=?,last_error=NULL WHERE shop_code=? AND lease=?',start,end,next,SHOP,id));
@@ -111,7 +121,7 @@ async function sync(env) {
           end,nextStart,nextEnd,now(),SHOP,id));
       }
       await db.batch(writes);
-      received+=data.orders.length;
+      received += eligibleCount;
       page=next;
       if (!page) {
         if (end===through) break;

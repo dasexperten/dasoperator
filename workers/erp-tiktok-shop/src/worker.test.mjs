@@ -26,12 +26,14 @@ test('sign POST against the independently constructed canonical request',async()
   const mac=createHmac('sha256','secret').update('secret/orderapp_keytestshop_cipherexampletimestamp123{}secret').digest('hex');
   assert.equal(url.searchParams.get('sign'),mac);
 });
-test('authorize only the specified shop, reject replay, keep tokens encrypted and update one ERP order across retries',async(t)=>{
+test('authorize only the specified shop, reject replay and import eligible orders on manual and scheduled retries',async(t)=>{
   const {env,sql}=fixture();
+  const cutoff = 1796092420;
+  t.mock.method(Date, 'now', () => (cutoff + 86400) * 1000);
   const grant={access_token:'sample-access',refresh_token:'sample-refresh',access_token_expire_in:now()+86400,user_type:0};
   let shopId='unrelated',orderStatus='AWAITING_SHIPMENT',badPage=false,terminalPages=0;
   const windows=[];
-  const order={id:'7000000000000000001',create_time:now()-500,update_time:now()-100,status:orderStatus,
+  const order={id:'7000000000000000001',create_time:cutoff,update_time:now()-100,status:orderStatus,
     buyer_email:'private',payment:{currency:'VND',total_amount:'12000'},line_items:[{id:'1',seller_sku:'DE210',quantity:1}]};
   t.mock.method(globalThis,'fetch',async(url,init)=>{
     const path=new URL(url).pathname;
@@ -45,7 +47,10 @@ test('authorize only the specified shop, reject replay, keep tokens encrypted an
       const token = new URL(url).searchParams.get('page_token');
       if (badPage) data={total_count:50};
       else if (token) { data={total_count:50,next_page_token:''};terminalPages++; }
-      else data={orders:[{...order,status:orderStatus}],next_page_token:'last-empty-page'};
+      else data={orders:[{...order,status:orderStatus},
+        {...order,id:'7000000000000000002',create_time:cutoff-1},
+        {...order,id:'7000000000000000003',create_time:cutoff+1}],
+        next_page_token:'last-empty-page'};
     }
     return Response.json({code:0,data});
   });
@@ -62,15 +67,25 @@ test('authorize only the specified shop, reject replay, keep tokens encrypted an
   assert.equal((await call(path)).status,200);
   assert.equal((await call(path)).status,400);
   assert.ok(!sql.prepare('SELECT sealed_grant FROM tiktok_shop_connection').get().sealed_grant.includes(grant.access_token));
-  assert.equal((await (await call('/sync','POST',true)).json()).status,'ok');
+  // An older release may have persisted a pre-cutoff page cursor.
+  sql.prepare('UPDATE tiktok_shop_connection SET window_start=?,window_end=?,page_token=?')
+    .run(cutoff-86400,cutoff+50,'stale-pre-cutoff');
+  const firstSync = await (await call('/sync','POST',true)).json();
+  assert.equal(firstSync.status,'ok');
+  assert.equal(firstSync.received,2);
   assert.ok(terminalPages > 0);
-  assert.ok(Math.abs(windows[0].update_time_ge - (now()-365*86400-60)) <= 2);
+  assert.equal(windows[0].update_time_ge,cutoff);
   assert.ok(windows.every(w=>w.update_time_lt-w.update_time_ge <= 7*86400));
   orderStatus='DELIVERED';
   assert.equal((await (await call('/sync','POST',true)).json()).status,'ok');
   const rows=sql.prepare('SELECT * FROM tiktok_shop_orders').all();
-  assert.equal(rows.length,1);
+  assert.equal(rows.length,2);
+  assert.deepEqual(rows.map(o=>o.created_at).sort(),[cutoff,cutoff+1]);
   assert.equal(rows[0].status,'DELIVERED');
+  sql.exec('CREATE TABLE erp_cron_runs (worker,cron,started_at,finished_at,ok,rows,note,error)');
+  await worker.scheduled({scheduledTime:Date.now(),cron:'41 * * * *'},env);
+  assert.equal(sql.prepare('SELECT rows FROM erp_cron_runs').get().rows,2);
+  assert.equal(sql.prepare('SELECT count(*) AS n FROM tiktok_shop_orders WHERE created_at<?').get(cutoff).n,0);
   assert.equal((await (await call('/verify?order_id='+order.id,'POST',true)).json()).order.lines,1);
   assert.ok(!JSON.stringify(rows).includes('private'));
   const saved=sql.prepare('SELECT completed_until FROM tiktok_shop_connection').get().completed_until;

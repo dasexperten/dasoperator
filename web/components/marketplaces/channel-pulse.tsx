@@ -16,6 +16,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Loader2, BarChart3, PackageCheck, Store } from 'lucide-react';
 import { apiGet } from '@/lib/api';
+import { VietnamShopOrders } from './vn-shop-orders';
 
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE_URL || 'https://dasoperator-api.dasexperten.workers.dev';
 
@@ -59,7 +60,7 @@ interface ShopFacts {
   source: string;
 }
 
-const FACTS: Record<'merchant' | 'shopee' | 'lazada', ShopFacts> = {
+const FACTS: Record<'merchant', ShopFacts> = {
   merchant: {
     title: 'Google Merchant Center',
     status: 'Active · feeds updated',
@@ -73,32 +74,6 @@ const FACTS: Record<'merchant' | 'shopee' | 'lazada', ShopFacts> = {
       ['Orders', 'go to dasexperten.com checkout; not attributed to Merchant in the ERP'],
     ],
     source: 'Julian · Merchant Center, read 27.09.2026',
-  },
-  shopee: {
-    title: 'Shopee Vietnam',
-    status: 'Active · all listings sold out',
-    tone: 'warn',
-    rows: [
-      ['Shop', 'DasExpertenVN'],
-      ['Account health', 'Excellent · 0 penalty points'],
-      ['Listings', '11 · 8 live, 3 unpublished · stock 0'],
-      ['Sales, last 30 days', '0 orders · 0 impressions'],
-      ['Fees', '16.5% commission + 6% transaction + 3 000 ₫ per order'],
-      ['Mall', 'invited 01.03.2026 · no application filed'],
-    ],
-    source: 'Tet · Seller Centre, read 14.09.2026',
-  },
-  lazada: {
-    title: 'Lazada Vietnam',
-    status: 'Holiday mode · buyers cannot purchase',
-    tone: 'warn',
-    rows: [
-      ['Seller', 'VzKJLEgm'],
-      ['Listings', '6 · our 5 toothpastes created 14.09 + 1 old test item · all sold out'],
-      ['Fees', '6% transaction + 3 000 ₫ per delivered order · commission row not read'],
-      ['Market share', 'about 3% of Vietnam, falling'],
-    ],
-    source: 'Tet · Seller Center, read 14.09.2026',
   },
 };
 
@@ -286,7 +261,7 @@ export function ChannelsOverview({ onOpen }: { onOpen?: (key: ChannelKey) => voi
                             <span style={{ fontWeight: 600, marginLeft: '8px', color: (t.delta_pct ?? 0) >= 0 ? '#3B6D11' : '#A32D2D' }}>{delta}</span>
                           )}
                         </span>
-                      ) : ch.key === 'tiktok' ? <span>View shop orders →</span> : <NoFeed />}
+                      ) : ['tiktok', 'shopee', 'lazada'].includes(ch.key) ? <span>View shop orders →</span> : <NoFeed />}
                     </button>
                   );
                 })}
@@ -404,6 +379,7 @@ function TikTokShopOrders() {
 
 export function ChannelTab({ channel }: { channel: 'merchant' | 'shopee' | 'tiktok' | 'lazada' }) {
   if (channel === 'tiktok') return <TikTokShopOrders />;
+  if (channel === 'shopee' || channel === 'lazada') return <VietnamShopOrders marketplace={channel} />;
   const ch = CHANNELS.find(c => c.key === channel)!;
   const f = FACTS[channel];
   const toneColor = f.tone === 'ok' ? '#3B6D11' : f.tone === 'warn' ? '#BA7517' : '#A32D2D';

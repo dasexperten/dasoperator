@@ -160,7 +160,7 @@ export default function MarketplacesPage() {
   const [tab, setTab] = useState<Tab>('overview');
   useEffect(() => {
     const requested = new URLSearchParams(window.location.search).get('tab');
-    if (requested === 'tiktok' || requested === 'ozon-promos') setTab(requested);
+    if (requested === 'tiktok' || requested === 'shopee' || requested === 'lazada' || requested === 'ozon-promos') setTab(requested);
   }, []);
 
   const tabs: Array<{ key: Tab; label: string; accent: string }> = [

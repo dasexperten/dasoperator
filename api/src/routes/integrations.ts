@@ -14,13 +14,41 @@ import { runWatchdog } from '../lib/watchdog';
 const route = new Hono<{ Bindings: Env }>();
 route.route('/vn-einvoice/orders', vnEinvoiceOrders);
 
-route.get('/tiktok-shop/orders', async (c) => {
-  c.header('Cache-Control', 'private, no-store');
-  const token = c.req.header('Authorization')?.match(/^Bearer (.+)$/i)?.[1] ?? '';
-  const user = await validateSession(c.env.DB, token);
-  if (!user) return c.json({ success: false, result: null }, 401);
-  if (!hasModuleAccess(user, '/marketplaces')) return c.json({ success: false, result: null }, 403);
+for (const path of ['/tiktok-shop/orders', '/vn-marketplaces/:marketplace/orders']) {
+  route.use(path, async (c, next) => {
+    c.header('Cache-Control', 'private, no-store');
+    const token = c.req.header('Authorization')?.match(/^Bearer (.+)$/i)?.[1] ?? '';
+    const user = await validateSession(c.env.DB, token);
+    if (!user) return c.json({ success: false, result: null }, 401);
+    if (!hasModuleAccess(user, '/marketplaces')) return c.json({ success: false, result: null }, 403);
+    return next();
+  });
+}
 
+route.get('/vn-marketplaces/:marketplace/orders', async (c) => {
+  const marketplace = c.req.param('marketplace');
+  if (marketplace !== 'shopee' && marketplace !== 'lazada') return c.json({ success: false }, 404);
+  const page = Number(c.req.query('page') ?? 1);
+  if (!Number.isSafeInteger(page) || page < 1 || page > 1000000) return c.json({ success: false }, 400);
+  const db = c.env.DB;
+  const limit = 50;
+  const [shops, totals, orders] = await db.batch<Record<string, unknown>>([
+    db.prepare('SELECT shop_id, shop_name FROM vn_marketplace_shops WHERE marketplace = ?').bind(marketplace),
+    db.prepare(`SELECT COUNT(*) AS count, MAX(imported_at) AS last_imported
+                  FROM vn_marketplace_orders WHERE marketplace = ?`).bind(marketplace),
+    db.prepare(`SELECT order_id, created_at, status, total_amount, currency
+                  FROM vn_marketplace_orders WHERE marketplace = ?
+                  ORDER BY created_at DESC, order_id DESC LIMIT ? OFFSET ?`).bind(marketplace, limit, (page - 1) * limit),
+  ]);
+  const total = totals?.results[0];
+  if (!total || typeof total.count !== 'number' || !orders || !shops) return c.json({ success: false }, 503);
+  return c.json({ success: true, result: {
+    shop: shops.results[0] ?? null, count: total.count, last_imported: total.last_imported,
+    orders: orders.results, page, pages: Math.ceil(total.count / limit),
+  } });
+});
+
+route.get('/tiktok-shop/orders', async (c) => {
   const shop = 'VNVNLC7GLHU6';
   const since = Math.floor(Date.now() / 1000) - 365 * 86400;
   const [connection, count, orders] = await c.env.DB.batch<Record<string, unknown>>([

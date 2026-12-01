@@ -7,9 +7,19 @@ export const digest = async text => hex(await crypto.subtle.digest('SHA-256', en
 export class ShopError extends Error {}
 
 async function providerJson(url, options) {
-  const response = await fetch(url, {...options, redirect: 'error', signal: AbortSignal.timeout(15000)});
-  if (!response.ok) throw new ShopError('provider_http_' + response.status);
-  const result = await response.json();
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 15000);
+  let result;
+  try {
+    const response = await fetch(url, {...options, redirect: 'manual', signal: controller.signal});
+    if (!response.ok) throw new ShopError('provider_http_' + response.status);
+    if (response.headers.get('cf-mitigated') === 'challenge') throw new ShopError('provider_challenge');
+    try { result = await response.json(); }
+    catch { throw new ShopError('provider_invalid_json'); }
+  } catch (error) {
+    if (error instanceof ShopError) throw error;
+    throw new ShopError(controller.signal.aborted ? 'provider_timeout' : 'provider_network_error');
+  } finally { clearTimeout(timeout); }
   if (result.code !== 0 || !result.data) {
     const code = Number.isInteger(result.code) ? result.code : 'invalid';
     throw new ShopError('provider_error_' + code);

@@ -23,7 +23,7 @@ route.get('/tiktok-shop/orders', async (c) => {
 
   const shop = 'VNVNLC7GLHU6';
   const since = Math.floor(Date.now() / 1000) - 365 * 86400;
-  const [connection, count, orders] = await c.env.DB.batch([
+  const [connection, count, orders] = await c.env.DB.batch<Record<string, unknown>>([
     c.env.DB.prepare(`SELECT sealed_grant IS NOT NULL AS authorized, completed_until, last_success, last_error
                         FROM tiktok_shop_connection WHERE shop_code = ?`).bind(shop),
     c.env.DB.prepare(`SELECT COUNT(*) AS count FROM tiktok_shop_orders
@@ -31,12 +31,13 @@ route.get('/tiktok-shop/orders', async (c) => {
     c.env.DB.prepare(`SELECT order_id, status, created_at, currency, total_amount FROM tiktok_shop_orders
                        WHERE shop_code = ? AND created_at >= ? ORDER BY created_at DESC, order_id DESC LIMIT 50`).bind(shop, since),
   ]);
-  const state = connection.results[0];
-  if (!state) return c.json({ success: false, result: null }, 503);
+  const state = connection?.results[0];
+  const total = count?.results[0]?.count;
+  if (!state || typeof total !== 'number' || !orders) return c.json({ success: false, result: null }, 503);
   return c.json({ success: true, result: {
     shop, authorized: Boolean(state.authorized), completed_until: state.completed_until,
     last_success: state.last_success, last_error: state.last_error,
-    count: count.results[0].count, orders: orders.results,
+    count: total, orders: orders.results,
   } });
 });
 

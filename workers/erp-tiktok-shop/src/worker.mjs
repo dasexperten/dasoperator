@@ -42,16 +42,27 @@ async function callback(env, url) {
   const target = await stmt(db,'SELECT 1 AS ok FROM tiktok_shop_connection WHERE shop_code=? AND state_hash=? AND state_expiry>=?',SHOP,hash,now()).first();
   if (!target) return json({error:'invalid_or_expired_state'},400);
   const id = await lease(db);
+  let stage = 'state';
   try {
     const consumed = await stmt(db,'UPDATE tiktok_shop_connection SET state_hash=NULL,state_expiry=NULL WHERE shop_code=? AND state_hash=? AND state_expiry>=?',SHOP,hash,now()).run();
     if (!consumed.meta.changes) return json({error:'invalid_or_expired_state'},400);
+    stage = 'token';
     const grant = await getGrant(env,code);
+    stage = 'shop';
     grant.cipher = await authorizedShop(env,grant);
+    stage = 'seal';
+    const sealed = await seal(env,grant);
+    stage = 'persist';
     await stmt(db,'UPDATE tiktok_shop_connection SET sealed_grant=?,last_error=NULL WHERE shop_code=? AND lease=?',
-      await seal(env,grant),SHOP,id).run();
+      sealed,SHOP,id).run();
     return new Response('Das Experten ERP is authorized for TikTok Shop ' + SHOP + '. You can close this page.',
       {headers:{'Content-Type':'text/plain; charset=utf-8','Cache-Control':'no-store','Referrer-Policy':'no-referrer'}});
-  } catch (e) {await rememberFailure(db,id,e); throw e;}
+  } catch (error) {
+    const detail = error instanceof ShopError ? error.message : 'runtime_error';
+    const safeError = new ShopError('authorization_' + stage + '_' + detail);
+    await rememberFailure(db,id,safeError);
+    throw safeError;
+  }
   finally {await unlock(db,id);}
 }
 

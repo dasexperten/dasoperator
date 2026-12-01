@@ -30,6 +30,7 @@ test('authorize only the specified shop, reject replay, keep tokens encrypted an
   const {env,sql}=fixture();
   const grant={access_token:'sample-access',refresh_token:'sample-refresh',access_token_expire_in:now()+86400,user_type:0};
   let shopId='unrelated',orderStatus='AWAITING_SHIPMENT',badPage=false;
+  const windows=[];
   const order={id:'7000000000000000001',create_time:now()-500,update_time:now()-100,status:orderStatus,
     buyer_email:'private',payment:{currency:'VND',total_amount:'12000'},line_items:[{id:'1',seller_sku:'DE210',quantity:1}]};
   t.mock.method(globalThis,'fetch',async(url,init)=>{
@@ -40,6 +41,7 @@ test('authorize only the specified shop, reject replay, keep tokens encrypted an
     else {
       assert.equal(path,'/order/202309/orders/search');
       assert.equal(init.headers['x-tts-access-token'],grant.access_token);
+      windows.push(JSON.parse(init.body));
       data=badPage ? {unexpected:{}} : {orders:[{...order,status:orderStatus}],next_page_token:''};
     }
     return Response.json({code:0,data});
@@ -58,11 +60,14 @@ test('authorize only the specified shop, reject replay, keep tokens encrypted an
   assert.equal((await call(path)).status,400);
   assert.ok(!sql.prepare('SELECT sealed_grant FROM tiktok_shop_connection').get().sealed_grant.includes(grant.access_token));
   assert.equal((await (await call('/sync','POST',true)).json()).status,'ok');
+  assert.ok(Math.abs(windows[0].update_time_ge - (now()-365*86400-60)) <= 2);
+  assert.ok(windows.every(w=>w.update_time_lt-w.update_time_ge <= 7*86400));
   orderStatus='DELIVERED';
   assert.equal((await (await call('/sync','POST',true)).json()).status,'ok');
   const rows=sql.prepare('SELECT * FROM tiktok_shop_orders').all();
   assert.equal(rows.length,1);
   assert.equal(rows[0].status,'DELIVERED');
+  assert.equal((await (await call('/verify?order_id='+order.id,'POST',true)).json()).order.lines,1);
   assert.ok(!JSON.stringify(rows).includes('private'));
   const saved=sql.prepare('SELECT completed_until FROM tiktok_shop_connection').get().completed_until;
   badPage=true;

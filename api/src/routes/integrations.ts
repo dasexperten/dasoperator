@@ -7,11 +7,38 @@
 import { Hono } from 'hono';
 import vnEinvoiceOrders from './vn-einvoice';
 import type { Env } from '../types';
+import { hasModuleAccess, validateSession } from '../lib/auth';
 import { computeIntegrationHealth } from '../lib/integration-health';
 import { runWatchdog } from '../lib/watchdog';
 
 const route = new Hono<{ Bindings: Env }>();
 route.route('/vn-einvoice/orders', vnEinvoiceOrders);
+
+route.get('/tiktok-shop/orders', async (c) => {
+  c.header('Cache-Control', 'private, no-store');
+  const token = c.req.header('Authorization')?.match(/^Bearer (.+)$/i)?.[1] ?? '';
+  const user = await validateSession(c.env.DB, token);
+  if (!user) return c.json({ success: false, result: null }, 401);
+  if (!hasModuleAccess(user, '/marketplaces')) return c.json({ success: false, result: null }, 403);
+
+  const shop = 'VNVNLC7GLHU6';
+  const since = Math.floor(Date.now() / 1000) - 365 * 86400;
+  const [connection, count, orders] = await c.env.DB.batch([
+    c.env.DB.prepare(`SELECT sealed_grant IS NOT NULL AS authorized, completed_until, last_success, last_error
+                        FROM tiktok_shop_connection WHERE shop_code = ?`).bind(shop),
+    c.env.DB.prepare(`SELECT COUNT(*) AS count FROM tiktok_shop_orders
+                       WHERE shop_code = ? AND created_at >= ?`).bind(shop, since),
+    c.env.DB.prepare(`SELECT order_id, status, created_at, currency, total_amount FROM tiktok_shop_orders
+                       WHERE shop_code = ? AND created_at >= ? ORDER BY created_at DESC, order_id DESC LIMIT 50`).bind(shop, since),
+  ]);
+  const state = connection.results[0];
+  if (!state) return c.json({ success: false, result: null }, 503);
+  return c.json({ success: true, result: {
+    shop, authorized: Boolean(state.authorized), completed_until: state.completed_until,
+    last_success: state.last_success, last_error: state.last_error,
+    count: count.results[0].count, orders: orders.results,
+  } });
+});
 
 route.get('/health', async (c) => {
   const report = await computeIntegrationHealth(c.env);

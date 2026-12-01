@@ -159,7 +159,8 @@ function fmt(n: number | null | undefined): string {
 export default function MarketplacesPage() {
   const [tab, setTab] = useState<Tab>('overview');
   useEffect(() => {
-    if (new URLSearchParams(window.location.search).get('tab') === 'ozon-promos') setTab('ozon-promos');
+    const requested = new URLSearchParams(window.location.search).get('tab');
+    if (requested === 'tiktok' || requested === 'ozon-promos') setTab(requested);
   }, []);
 
   const tabs: Array<{ key: Tab; label: string; accent: string }> = [

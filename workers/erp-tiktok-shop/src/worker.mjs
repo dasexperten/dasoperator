@@ -1,6 +1,7 @@
 import {SHOP, ShopError, digest, now, authorizedShop, getGrant, orderFields, seal, shopRequest, unseal} from './provider.mjs';
 
 const WEEK = 7 * 86400;
+const YEAR = 365 * 86400;
 const stmt = (db, sql, ...args) => db.prepare(sql).bind(...args);
 const json = (value, status = 200) => Response.json(value, {status, headers:{'Cache-Control':'no-store', 'Referrer-Policy':'no-referrer'}});
 const failure = e => e instanceof ShopError ? e.message : 'integration_error';
@@ -69,7 +70,7 @@ async function sync(env) {
         await seal(env,grant),SHOP,id).run();
     }
     const through = now()-60;
-    let start = row.window_start ?? Math.max(0,(row.completed_until ?? (through-30*86400))-300);
+    let start = row.window_start ?? Math.max(0,row.completed_until == null ? through-YEAR : row.completed_until-300);
     let end = row.window_end ?? Math.min(start+WEEK,through);
     let page = row.page_token;
     for (let batch=0; batch<8 && end>start; batch++) {
@@ -87,8 +88,10 @@ async function sync(env) {
       if (next) {
         writes.push(stmt(db,'UPDATE tiktok_shop_connection SET window_start=?,window_end=?,page_token=?,last_error=NULL WHERE shop_code=? AND lease=?',start,end,next,SHOP,id));
       } else {
-        writes.push(stmt(db,'UPDATE tiktok_shop_connection SET completed_until=?,window_start=NULL,window_end=NULL,page_token=NULL,last_success=?,last_error=NULL WHERE shop_code=? AND lease=?',
-          end,now(),SHOP,id));
+        const nextStart = end < through ? end : null;
+        const nextEnd = nextStart === null ? null : Math.min(nextStart + WEEK, through);
+        writes.push(stmt(db,'UPDATE tiktok_shop_connection SET completed_until=?,window_start=?,window_end=?,page_token=NULL,last_success=?,last_error=NULL WHERE shop_code=? AND lease=?',
+          end,nextStart,nextEnd,now(),SHOP,id));
       }
       await db.batch(writes);
       received+=data.orders.length;
@@ -121,7 +124,14 @@ export default {
       if (url.pathname==='/sync') return json(await sync(env));
       const row=await connection(env.DB);
       const result=await stmt(env.DB,'SELECT count(*) AS orders FROM tiktok_shop_orders WHERE shop_code=?',SHOP).first();
-      return json({shop:SHOP,authorized:Boolean(row.sealed_grant),completed_until:row.completed_until,last_success:row.last_success,last_error:row.last_error,...result});
+      const orderId = url.searchParams.get('order_id');
+      let order;
+      if (orderId !== null) {
+        if (!/^\d{1,24}$/.test(orderId)) return json({error:'invalid_order_id'},400);
+        order = await stmt(env.DB,`SELECT order_id,status,created_at,total_amount,currency,json_array_length(line_items) AS lines
+          FROM tiktok_shop_orders WHERE shop_code=? AND order_id=?`,SHOP,orderId).first();
+      }
+      return json({shop:SHOP,authorized:Boolean(row.sealed_grant),completed_until:row.completed_until,last_success:row.last_success,last_error:row.last_error,...result,order});
     } catch (e) {return json({error:failure(e)},e instanceof ShopError && e.message==='connection_busy'?409:502);}
   },
   async scheduled(event,env) {

@@ -15,6 +15,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { Loader2, BarChart3, PackageCheck, Store } from 'lucide-react';
+import { apiGet } from '@/lib/api';
 
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE_URL || 'https://dasoperator-api.dasexperten.workers.dev';
 
@@ -58,7 +59,7 @@ interface ShopFacts {
   source: string;
 }
 
-const FACTS: Record<'merchant' | 'shopee' | 'tiktok' | 'lazada', ShopFacts> = {
+const FACTS: Record<'merchant' | 'shopee' | 'lazada', ShopFacts> = {
   merchant: {
     title: 'Google Merchant Center',
     status: 'Active · feeds updated',
@@ -86,19 +87,6 @@ const FACTS: Record<'merchant' | 'shopee' | 'tiktok' | 'lazada', ShopFacts> = {
       ['Mall', 'invited 01.03.2026 · no application filed'],
     ],
     source: 'Tet · Seller Centre, read 14.09.2026',
-  },
-  tiktok: {
-    title: 'TikTok Shop Vietnam',
-    status: 'Closed by the platform',
-    tone: 'stop',
-    rows: [
-      ['Shop', 'DasExpertenVN · ID VNLCRVLHHG'],
-      ['Closed', '15.04.2026 · «association with deactivated shop»'],
-      ['Appeals', 'rejected 15.04 and 27.04.2026'],
-      ['Reopening', 'a new shop under the same company counts as circumvention'],
-      ['Fees (reference)', '9.5–16% commission + 6% transaction + 3 000 ₫ per order'],
-    ],
-    source: 'Tet · Seller Centre and mail, read 14.09.2026',
   },
   lazada: {
     title: 'Lazada Vietnam',
@@ -298,7 +286,7 @@ export function ChannelsOverview({ onOpen }: { onOpen?: (key: ChannelKey) => voi
                             <span style={{ fontWeight: 600, marginLeft: '8px', color: (t.delta_pct ?? 0) >= 0 ? '#3B6D11' : '#A32D2D' }}>{delta}</span>
                           )}
                         </span>
-                      ) : <NoFeed />}
+                      ) : ch.key === 'tiktok' ? <span>View shop orders →</span> : <NoFeed />}
                     </button>
                   );
                 })}
@@ -356,7 +344,66 @@ export function ChannelsOverview({ onOpen }: { onOpen?: (key: ChannelKey) => voi
 
 // ───────────────────────── One channel tab (Merchant / Shopee / TikTok / Lazada) ─────────────────────────
 
+interface TikTokOrders {
+  shop: string;
+  authorized: boolean;
+  completed_until: number | null;
+  last_success: number | null;
+  last_error: string | null;
+  count: number;
+  orders: Array<{ order_id: string; status: string; created_at: number; currency: string | null; total_amount: string | null }>;
+}
+
+function shopTime(seconds: number) {
+  return new Date(seconds * 1000).toLocaleString('en-GB', { timeZone: 'Asia/Ho_Chi_Minh' });
+}
+
+function TikTokShopOrders() {
+  const [report, setReport] = useState<TikTokOrders | null>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    let active = true;
+    apiGet<TikTokOrders>('/api/integrations/tiktok-shop/orders').then(response => {
+      if (!active) return;
+      if (response.success && response.result) setReport(response.result);
+      else setFailed(true);
+    }).catch(() => { if (active) setFailed(true); });
+    return () => { active = false; };
+  }, []);
+  if (failed) return <Card>Could not load TikTok Shop orders.</Card>;
+  if (!report) return <Loading />;
+  return (
+    <div className="space-y-4">
+      <h2 className="text-xl font-semibold">TikTok Shop Vietnam · {report.shop}</h2>
+      <Card>
+        <CardTitle icon={<Store className="h-4 w-4" />} title="Direct connection" />
+        <p>{report.authorized ? 'Seller authorization active' : 'Waiting for seller authorization'}</p>
+        {report.last_error && <p>Latest import issue · {report.last_error}</p>}
+        {report.completed_until != null && report.completed_until < Date.now() / 1000 - 7200 &&
+          <p>Import is catching up. The order count covers the dates checked so far.</p>}
+        {report.completed_until
+          ? <p>Orders checked through {shopTime(report.completed_until)} (Vietnam time)</p>
+          : report.authorized && <p>Waiting for the first import to finish.</p>}
+      </Card>
+      {report.completed_until != null && <Card>
+        <CardTitle icon={<PackageCheck className="h-4 w-4" />} title="Orders created in the last 365 days" right={String(report.count)} />
+        {report.orders.length === 0 ? <p>No orders recorded for this period through the time shown above.</p> : <>
+          {report.count > report.orders.length && <p>Showing the latest {report.orders.length} orders.</p>}
+          <div className="overflow-x-auto"><table className="w-full text-left text-sm">
+            <thead><tr>{['Order ID', 'Created (Vietnam time)', 'Status', 'Total'].map(label => <th key={label} className="py-2 pr-3">{label}</th>)}</tr></thead>
+            <tbody>{report.orders.map(order => <tr key={order.order_id} className="border-t">
+              <td className="py-2 pr-3">{order.order_id}</td><td>{shopTime(order.created_at)}</td>
+              <td>{order.status}</td><td>{order.total_amount == null ? '—' : [order.total_amount, order.currency].filter(Boolean).join(' ')}</td>
+            </tr>)}</tbody>
+          </table></div>
+        </>}
+      </Card>}
+    </div>
+  );
+}
+
 export function ChannelTab({ channel }: { channel: 'merchant' | 'shopee' | 'tiktok' | 'lazada' }) {
+  if (channel === 'tiktok') return <TikTokShopOrders />;
   const ch = CHANNELS.find(c => c.key === channel)!;
   const f = FACTS[channel];
   const toneColor = f.tone === 'ok' ? '#3B6D11' : f.tone === 'warn' ? '#BA7517' : '#A32D2D';

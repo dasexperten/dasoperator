@@ -29,8 +29,11 @@ export default function AuthGate({ children }: { children: React.ReactNode }) {
       }
       if (!token || !u) {
         if (token && !u) clearAuth();
-        const next = pathname && pathname !== '/'
-          ? `?next=${encodeURIComponent(pathname)}`
+        const tab = pathname === '/marketplaces' ? new URLSearchParams(window.location.search).get('tab') : null;
+        const returnPath = tab && ['shopee', 'lazada', 'tiktok', 'ozon-promos'].includes(tab)
+          ? `/marketplaces?tab=${tab}` : pathname;
+        const next = returnPath && returnPath !== '/'
+          ? `?next=${encodeURIComponent(returnPath)}`
           : '';
         router.replace(`/login${next}`);
         return;

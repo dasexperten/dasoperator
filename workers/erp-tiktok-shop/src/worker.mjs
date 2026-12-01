@@ -88,11 +88,17 @@ async function sync(env) {
       const query = {shop_cipher:grant.cipher,page_size:'50',sort_field:'update_time',sort_order:'ASC'};
       if (page) query.page_token=page;
       const data = await shopRequest(env,grant.access,'/order/202309/orders/search',query,{update_time_ge:start,update_time_lt:end});
-      if (!Array.isArray(data.orders)) {
-        if (data.total_count!==0) throw new ShopError('unexpected_orders_response');
-        data.orders=[];
-      }
       const next = data.next_page_token || null;
+      if (!Array.isArray(data.orders)) {
+        // A full final page can yield a cursor for one empty terminal response.
+        // Its total_count describes the window, not the number left on this page.
+        const emptyWindow = data.total_count === 0;
+        const emptyTerminalPage = Boolean(page) && Number.isSafeInteger(data.total_count) && data.total_count > 0;
+        if (data.orders != null || next || (!emptyWindow && !emptyTerminalPage)) {
+          throw new ShopError('unexpected_orders_response');
+        }
+        data.orders = [];
+      }
       if (next && next===page) throw new ShopError('repeated_page_token');
       const writes = data.orders.map(order => stmt(db,UPSERT,...orderFields(order)));
       // D1 batches atomically store page contents and the checkpoint used on retry.

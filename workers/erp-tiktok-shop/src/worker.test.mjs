@@ -29,7 +29,7 @@ test('sign POST against the independently constructed canonical request',async()
 test('authorize only the specified shop, reject replay, keep tokens encrypted and update one ERP order across retries',async(t)=>{
   const {env,sql}=fixture();
   const grant={access_token:'sample-access',refresh_token:'sample-refresh',access_token_expire_in:now()+86400,user_type:0};
-  let shopId='unrelated',orderStatus='AWAITING_SHIPMENT',badPage=false;
+  let shopId='unrelated',orderStatus='AWAITING_SHIPMENT',badPage=false,terminalPages=0;
   const windows=[];
   const order={id:'7000000000000000001',create_time:now()-500,update_time:now()-100,status:orderStatus,
     buyer_email:'private',payment:{currency:'VND',total_amount:'12000'},line_items:[{id:'1',seller_sku:'DE210',quantity:1}]};
@@ -42,7 +42,10 @@ test('authorize only the specified shop, reject replay, keep tokens encrypted an
       assert.equal(path,'/order/202309/orders/search');
       assert.equal(init.headers['x-tts-access-token'],grant.access_token);
       windows.push(JSON.parse(init.body));
-      data=badPage ? {unexpected:{}} : {orders:[{...order,status:orderStatus}],next_page_token:''};
+      const token = new URL(url).searchParams.get('page_token');
+      if (badPage) data={total_count:50};
+      else if (token) { data={total_count:50,next_page_token:''};terminalPages++; }
+      else data={orders:[{...order,status:orderStatus}],next_page_token:'last-empty-page'};
     }
     return Response.json({code:0,data});
   });
@@ -60,6 +63,7 @@ test('authorize only the specified shop, reject replay, keep tokens encrypted an
   assert.equal((await call(path)).status,400);
   assert.ok(!sql.prepare('SELECT sealed_grant FROM tiktok_shop_connection').get().sealed_grant.includes(grant.access_token));
   assert.equal((await (await call('/sync','POST',true)).json()).status,'ok');
+  assert.ok(terminalPages > 0);
   assert.ok(Math.abs(windows[0].update_time_ge - (now()-365*86400-60)) <= 2);
   assert.ok(windows.every(w=>w.update_time_lt-w.update_time_ge <= 7*86400));
   orderStatus='DELIVERED';

@@ -1,0 +1,17 @@
+name = "erp-tiktok-shop"
+main = "src/index.ts"
+compatibility_date = "2026-09-20"
+workers_dev = true
+account_id = "081ddb85cb399ad62a70210328d744fc"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "das_erp_dev"
+database_id = "0653d156-5069-4c46-a496-fad982d0d1df"
+
+[triggers]
+crons = ["41 * * * *"]
+
+# Callback query strings contain single-use seller authorization codes.
+[observability]
+enabled = false

@@ -516,6 +516,18 @@ export async function bridgeRoutes(
       return json(result, result.ok ? 200 : 400);
     }
   }
+  if (request.method === "POST" && url.pathname === "/bridge/marketplace/submit-load") {
+    if (!bridgeConfig(env).submitEnabled)
+      return json({ ok: false, error: "bridge_submit_disabled" }, 409);
+    let body: any;
+    try {
+      body = await request.json();
+    } catch {
+      return json({ ok: false, error: "invalid_json" }, 400);
+    }
+    const result = await submitForLoad(env as BridgeEnv & ManualEnv, body?.load, Number(body?.limit ?? OWNER_BATCH));
+    return json(result, result.ok ? 200 : "status" in result ? (result.status as number) : 409);
+  }
   if (request.method === "POST" && url.pathname === "/bridge/marketplace/submit") {
     // Owner gate first: with VN_BRIDGE_SUBMIT != 1 nothing is read or sent.
     if (!bridgeConfig(env).submitEnabled)
@@ -680,4 +692,67 @@ export async function scheduledBridgeRun(env: BridgeEnv & ManualEnv) {
     )
     .run();
   return { ran: true, load: load.key, ...result };
+}
+
+// Owner button (2 Dec 2026): right after a completed owner-pressed load the
+// Mac transport issues that load's invoices now, in small batches so no HTTP
+// call is cut off (one call issuing ~15 was cut at ~8). It takes the same
+// per-load mark as scheduledBridgeRun, so one load is issued by one path only:
+// the hourly tick skips a load this route has started, and this route waits
+// for a load the tick has started. A batch with no successful issue ends the
+// load, so an order that keeps failing is never retried in a loop.
+export const OWNER_BATCH = 3;
+export const OWNER_ACTOR_MARK = "owner-button";
+
+export async function submitForLoad(
+  env: BridgeEnv & ManualEnv,
+  load: unknown,
+  askedLimit: number,
+): Promise<
+  | { ok: true; done: boolean; load: string; processed: number; outcomes: SubmitOutcome[] }
+  | { ok: false; error: string; status?: number }
+> {
+  if (!bridgeConfig(env).submitEnabled) return { ok: false, error: "bridge_submit_disabled" };
+  if (typeof load !== "string" || !/^erp-order-vn:\d{4}-\d{2}-\d{2}(:owner-\d{13})?$/.test(load))
+    return { ok: false, error: "load_key_required", status: 422 };
+  const row = await env.DB.prepare("SELECT value FROM crm_sync_state WHERE key=?")
+    .bind(load)
+    .first<{ value: string }>();
+  if (!row) return { ok: false, error: "load_not_found", status: 404 };
+  if (JSON.parse(row.value).state !== "completed")
+    return { ok: false, error: "load_not_completed", status: 409 };
+  const limit = Math.min(
+    Number.isSafeInteger(askedLimit) && askedLimit >= 1 ? askedLimit : OWNER_BATCH,
+    OWNER_BATCH,
+  );
+  const mark = DAILY_MARK_PREFIX + load.slice(ORDER_LOAD_PREFIX.length);
+  const now = () => Math.floor(Date.now() / 1000);
+  await env.DB.prepare("INSERT OR IGNORE INTO crm_sync_state (key,value,updated_at) VALUES (?,?,?)")
+    .bind(mark, JSON.stringify({ state: "running", by: OWNER_ACTOR_MARK, load, started_at: new Date().toISOString(), outcomes: [] }), now())
+    .run();
+  const markRow = await env.DB.prepare("SELECT value FROM crm_sync_state WHERE key=?")
+    .bind(mark)
+    .first<{ value: string }>();
+  const state = JSON.parse(markRow!.value);
+  if (state.state !== "running" || state.by !== OWNER_ACTOR_MARK) {
+    if (state.state === "running") return { ok: false, error: "load_issuing_elsewhere", status: 409 };
+    const outcomes: SubmitOutcome[] = state.outcomes ?? state.result?.outcomes ?? [];
+    return { ok: true, done: true, load, processed: 0, outcomes };
+  }
+  let batch: Awaited<ReturnType<typeof submitRun>> | { ok: false; error: string };
+  try {
+    batch = await submitRun(env, limit);
+  } catch (e) {
+    batch = { ok: false, error: e instanceof Error ? e.message.slice(0, 300) : "submit_failed" };
+  }
+  const fresh: SubmitOutcome[] = batch.ok ? (batch.outcomes ?? []) : [{ key: load, error: (batch as { error?: string }).error ?? "submit_failed" }];
+  const outcomes = [...(state.outcomes ?? []), ...fresh];
+  const done = !batch.ok || fresh.length === 0 || fresh.every((o) => o.error);
+  const next = done
+    ? { state: "done", by: OWNER_ACTOR_MARK, load, started_at: state.started_at, finished_at: new Date().toISOString(), outcomes }
+    : { ...state, outcomes };
+  await env.DB.prepare("UPDATE crm_sync_state SET value=?, updated_at=? WHERE key=? AND value=?")
+    .bind(JSON.stringify(next), now(), mark, markRow!.value)
+    .run();
+  return { ok: true, done, load, processed: fresh.length, outcomes };
 }

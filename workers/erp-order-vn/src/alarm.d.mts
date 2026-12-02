@@ -1,0 +1,16 @@
+export const NAME: string;
+export const PREFIX: string;
+export const ABANDONED_AFTER_MS: number;
+export const OWNER_TAG: string;
+export const KEY_RE: RegExp;
+export const PORTALS: string[];
+export const STAGES: string[];
+export function expireAbandonedClaims(db: D1Database, now: Date): Promise<number>;
+export function dayKey(now?: Date): string;
+export function signal(now?: Date): Record<string, unknown>;
+export function ownerKey(now?: Date): string;
+export function ownerSignal(now?: Date, actor?: string | null): Record<string, unknown>;
+export function isOwnerKey(key: unknown): boolean;
+export function validEvidence(body: unknown): boolean;
+export function blockedReason(body: any): { ok: boolean; reason?: 'login_required' | null; portals?: string[] };
+export function validIssue(issue: any): boolean;

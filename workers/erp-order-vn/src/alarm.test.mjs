@@ -40,3 +40,27 @@ test('an abandoned claim stops blocking the queue without becoming eligible for 
   ]);
   assert.ok(validEvidence(saved[0][1]));
 });
+
+import {KEY_RE,ownerKey,ownerSignal,isOwnerKey,blockedReason,validIssue} from './alarm.mjs';
+test('owner press gets its own key next to the daily one, accepted by claim/result',()=>{
+  const now=new Date('2026-12-02T10:00:00Z');
+  const key=ownerKey(now);
+  assert.equal(key,'erp-order-vn:2026-12-02:owner-'+now.getTime());
+  assert.ok(KEY_RE.test(key)); assert.ok(KEY_RE.test(dayKey(now))); assert.ok(isOwnerKey(key)); assert.ok(!isOwnerKey(dayKey(now)));
+  assert.ok(!KEY_RE.test('erp-order-vn:2026-12-02:owner-x')); assert.ok(!KEY_RE.test('erp-order-vn:2026-12-02:other'));
+  const row=ownerSignal(now,'owner-user');
+  assert.equal(row.state,'pending'); assert.equal(row.source,'owner'); assert.equal(row.requested_by,'owner-user'); assert.equal(row.target,'tet');
+});
+test('only login_required with known portals is a valid blocked reason',()=>{
+  assert.deepEqual(blockedReason({}),{ok:true,reason:null,portals:[]});
+  assert.deepEqual(blockedReason({reason:'login_required',portals:['lazada','lazada']}),{ok:true,reason:'login_required',portals:['lazada']});
+  assert.equal(blockedReason({reason:'login_required',portals:[]}).ok,false);
+  assert.equal(blockedReason({reason:'login_required',portals:['tiktok']}).ok,false);
+  assert.equal(blockedReason({reason:'other',portals:['shopee']}).ok,false);
+});
+test('issuing summary needs whole counts and cannot claim more tax answers than invoices',()=>{
+  assert.ok(validIssue({issued:2,tax_accepted:2,failed:0,held:1,ready_left:0}));
+  assert.ok(!validIssue({issued:1,tax_accepted:2,failed:0,held:0,ready_left:0}));
+  assert.ok(!validIssue({issued:-1,tax_accepted:0,failed:0,held:0,ready_left:0}));
+  assert.ok(!validIssue(null));
+});

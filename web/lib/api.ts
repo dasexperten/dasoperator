@@ -1267,9 +1267,13 @@ export async function getOperations(filters?: {
   // ?compact=1 — slim payload, only fields used by list/table views.
   // Cuts response from ~277 KB to ~50 KB on 335 operations.
   compact?: boolean;
+  // Explicit Vietnam marketplace filter: shows the bridge-created Shopee/Lazada
+  // retail operations, hidden from the default list (Owner 2 Dec 2026).
+  vn_marketplace?: 'shopee' | 'lazada' | 'all';
 }) {
   const params = new URLSearchParams();
   if (filters?.partner_id) params.set('partner_id', filters.partner_id);
+  if (filters?.vn_marketplace) params.set('vn_marketplace', filters.vn_marketplace);
   if (filters?.contract_id) params.set('contract_id', filters.contract_id);
   if (filters?.operation_type) params.set('operation_type', filters.operation_type);
   if (filters?.status) params.set('status', filters.status);

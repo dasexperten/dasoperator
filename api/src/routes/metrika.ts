@@ -306,4 +306,106 @@ metrika.get('/goals', async (c) => {
   }
 });
 
+// =============================================================================
+// GET /api/metrika/pages?days=30&section=blog - entry pages of dasexperten.ru
+// =============================================================================
+// Which page a visit started on, and what those visits did afterwards.
+// Dimensions: ym:s:startURLPath
+// Metrics: visits, users, bounce rate, time on site, add_to_cart goal, purchase goal
+// section: all | blog | science | products | learn | best (path prefix filter)
+// KV cache: 15 min
+const PAGE_SECTIONS: Record<string, string> = {
+  blog: '/blog/',
+  science: '/science/',
+  products: '/products/',
+  learn: '/learn/',
+  best: '/best/',
+};
+
+async function addToCartGoalId(env: Env, token: string, counter: string): Promise<string | null> {
+  return withKvCache(env, cacheKey('metrika:goal-add-to-cart', { counter }), 86400, async () => {
+    const resp = await metrikaMgmt<{
+      goals: Array<{ id: number; conditions?: Array<{ type?: string; url?: string }> }>;
+    }>(token, `/counter/${counter}/goals`);
+    const goal = (resp.goals ?? []).find((g) =>
+      (g.conditions ?? []).some((cond) => (cond.url ?? '') === 'add_to_cart')
+    );
+    return goal ? String(goal.id) : null;
+  });
+}
+
+metrika.get('/pages', async (c) => {
+  const counter = c.env.YANDEX_METRIKA_COUNTER;
+  const token = c.env.YANDEX_METRIKA_TOKEN;
+  if (!counter || !token) {
+    return fail(c, 503, [{ code: 'metrika_not_configured', message: 'Yandex Metrika not configured.' }]);
+  }
+  const days = Math.min(Math.max(parseInt(c.req.query('days') ?? '30', 10) || 30, 1), 365);
+  const limit = Math.min(Math.max(parseInt(c.req.query('limit') ?? '100', 10) || 100, 1), 500);
+  const sectionArg = (c.req.query('section') ?? 'all').toLowerCase();
+  const section = PAGE_SECTIONS[sectionArg] ? sectionArg : 'all';
+
+  try {
+    const payload = await withKvCache(
+      c.env,
+      cacheKey('metrika:pages', { counter, days, limit, section }),
+      900,
+      async () => {
+        const cartGoal = await addToCartGoalId(c.env, token, counter).catch(() => null);
+        const metrics = [
+          'ym:s:visits',
+          'ym:s:users',
+          'ym:s:bounceRate',
+          'ym:s:avgVisitDurationSeconds',
+          `ym:s:goal${PURCHASE_GOAL_ID}reaches`,
+        ];
+        if (cartGoal) metrics.push(`ym:s:goal${cartGoal}reaches`);
+        const params: Record<string, string | number> = {
+          ids: counter,
+          metrics: metrics.join(','),
+          dimensions: 'ym:s:startURLPath',
+          date1: `${days}daysAgo`,
+          date2: 'today',
+          sort: '-ym:s:visits',
+          limit,
+          accuracy: 'full',
+        };
+        if (section !== 'all') params.filters = `ym:s:startURLPath=@'${PAGE_SECTIONS[section]}'`;
+        const resp = await metrikaGet<{
+          totals: number[];
+          data: Array<{ metrics: number[]; dimensions: Array<{ name: string }> }>;
+        }>(token, '/data', params);
+
+        const row = (m: number[]) => {
+          const visits = Math.round(m[0] ?? 0);
+          const purchases = Math.round(m[4] ?? 0);
+          return {
+            visits,
+            users: Math.round(m[1] ?? 0),
+            bounce_rate_pct: Math.round((m[2] ?? 0) * 10) / 10,
+            avg_duration_sec: Math.round(m[3] ?? 0),
+            purchases,
+            add_to_cart: cartGoal ? Math.round(m[5] ?? 0) : null,
+            cr: visits > 0 ? Math.round((purchases / visits) * 10000) / 100 : 0,
+          };
+        };
+
+        return {
+          source: `Yandex Metrika counter ${counter}`,
+          window_days: days,
+          section,
+          add_to_cart_goal: cartGoal,
+          totals: row(resp.totals ?? []),
+          rows: (resp.data ?? []).map((r) => ({ path: r.dimensions[0]?.name ?? '', ...row(r.metrics) })),
+          synced_at: Math.floor(Date.now() / 1000),
+        };
+      }
+    );
+    return ok(c, payload);
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : 'Unknown error';
+    return fail(c, 502, [{ code: 'metrika_upstream_error', message: msg }]);
+  }
+});
+
 export default metrika;

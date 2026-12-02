@@ -301,6 +301,18 @@ export type MetrikaPhrases = {
   rows: Array<{ phrase: string; visits: number }>;
   synced_at: number;
 };
+export type MetrikaPageRow = {
+  visits: number; users: number; bounce_rate_pct: number; avg_duration_sec: number;
+  purchases: number; add_to_cart: number | null; cr: number;
+};
+export type MetrikaPages = {
+  window_days: number;
+  section: string;
+  add_to_cart_goal: string | null;
+  totals: MetrikaPageRow;
+  rows: Array<MetrikaPageRow & { path: string }>;
+  synced_at: number;
+};
 export type MetrikaStats = {
   today: { visits: number; users: number; bounce_rate_pct: number; avg_duration_sec: number };
   timeline: Array<{ date: string; visits: number; users: number }>;

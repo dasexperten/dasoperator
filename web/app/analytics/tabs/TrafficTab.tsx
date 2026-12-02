@@ -14,7 +14,7 @@ import { BarChart } from '@tremor/react';
 import {
   useApi, fmtNum, fmtPct, fmtMoney, timeAgo,
   Panel, LoadState, ChartLegend,
-  type Ga4Channels, type Ga4Pages, type Ga4AcquisitionDetail, type MetrikaSources, type MetrikaPhrases,
+  type Ga4Channels, type Ga4Pages, type Ga4AcquisitionDetail, type MetrikaSources, type MetrikaPhrases, type MetrikaPages,
 } from '../shared';
 
 // ----- intent classifier (das-adaptation §1 — ported from the original page) --
@@ -54,6 +54,8 @@ export default function TrafficTab() {
   const acquisition = useApi<Ga4AcquisitionDetail>('/api/ga4/acquisition-detail?days=30&limit=250');
   const sources = useApi<MetrikaSources>(`/api/metrika/sources?days=${win}`);
   const phrases = useApi<MetrikaPhrases>(`/api/metrika/phrases?days=${win}&limit=100`);
+  const [section, setSection] = useState<'blog' | 'science' | 'products' | 'all'>('blog');
+  const entryPages = useApi<MetrikaPages>(`/api/metrika/pages?days=${win}&section=${section}&limit=100`);
 
   return (
     <div className="space-y-4">
@@ -241,11 +243,82 @@ export default function TrafficTab() {
         </div>
         <div className="wa-panel-body">
           <div className="wa-note">
-            RU contour = dasexperten.ru (~4 visits/day). The GA4 tables above are the .com global
+            RU contour = dasexperten.ru. The GA4 tables above are the .com global
             contour. Different counters, different consent + geo — numbers are never merged.
           </div>
         </div>
       </div>
+
+      <Panel title={`Entry pages — RU contour · ${win}d`} source="Yandex Metrika 107720199 · dasexperten.ru" pad={false}>
+        <div className="wa-panel-body" style={{ paddingBottom: 0 }}>
+          <div className="wa-toggle" role="group" aria-label="Site section">
+            {([['blog', 'Blog'], ['science', 'Science'], ['products', 'Products'], ['all', 'All pages']] as const).map(([v, label]) => (
+              <button
+                key={v}
+                type="button"
+                onClick={() => setSection(v)}
+                className={section === v ? 'active' : ''}
+                aria-pressed={section === v}
+              >{label}</button>
+            ))}
+          </div>
+        </div>
+        <LoadState loading={entryPages.loading} error={entryPages.error ? 'Unable to load entry pages.' : null} />
+        <div className="wa-table-scroll">
+          <table className="wa-table">
+            <thead>
+              <tr>
+                <th>Page</th>
+                <th className="right">Visits</th>
+                <th className="right">Users</th>
+                <th className="right">Bounce</th>
+                <th className="right">Avg time</th>
+                <th className="right">Add to cart</th>
+                <th className="right">Purchases</th>
+                <th className="right">CR</th>
+              </tr>
+            </thead>
+            <tbody>
+              {(entryPages.data?.rows ?? []).map((r) => (
+                <tr key={r.path}>
+                  <td style={{ maxWidth: 420, wordBreak: 'break-all' }}>
+                    <a href={`https://dasexperten.ru${r.path}`} target="_blank" rel="noopener noreferrer">{r.path}</a>
+                  </td>
+                  <td className="num right">{fmtNum(r.visits)}</td>
+                  <td className="num right">{fmtNum(r.users)}</td>
+                  <td className="num right">{fmtPct(r.bounce_rate_pct)}</td>
+                  <td className="num right">{Math.floor(r.avg_duration_sec / 60)}:{String(r.avg_duration_sec % 60).padStart(2, '0')}</td>
+                  <td className="num right">{r.add_to_cart === null ? '—' : fmtNum(r.add_to_cart)}</td>
+                  <td className="num right">{fmtNum(r.purchases)}</td>
+                  <td className="num right">{fmtPct(r.cr)}</td>
+                </tr>
+              ))}
+              {entryPages.data && (
+                <tr style={{ background: 'var(--paper-sunk)' }}>
+                  <td style={{ fontWeight: 700 }}>TOTAL · {entryPages.data.window_days}d</td>
+                  <td className="num right" style={{ fontWeight: 700 }}>{fmtNum(entryPages.data.totals.visits)}</td>
+                  <td className="num right">{fmtNum(entryPages.data.totals.users)}</td>
+                  <td className="num right">{fmtPct(entryPages.data.totals.bounce_rate_pct)}</td>
+                  <td className="num right">{Math.floor(entryPages.data.totals.avg_duration_sec / 60)}:{String(entryPages.data.totals.avg_duration_sec % 60).padStart(2, '0')}</td>
+                  <td className="num right">{entryPages.data.totals.add_to_cart === null ? '—' : fmtNum(entryPages.data.totals.add_to_cart)}</td>
+                  <td className="num right" style={{ fontWeight: 700 }}>{fmtNum(entryPages.data.totals.purchases)}</td>
+                  <td className="num right">{fmtPct(entryPages.data.totals.cr)}</td>
+                </tr>
+              )}
+              {!entryPages.loading && entryPages.data && entryPages.data.rows.length === 0 && (
+                <tr><td colSpan={8} style={{ color: 'var(--fg-3)' }}>No visits started on this section in the window.</td></tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+        <div className="wa-panel-body">
+          <div className="wa-note">
+            Visits are counted by the page they started on; add to cart and purchases are what those visits did
+            afterwards. Blog and science pages carry the counter since 2026-12-02, so earlier days show almost no
+            article visits.{entryPages.data ? ` Synced ${timeAgo(entryPages.data.synced_at)}.` : ''}
+          </div>
+        </div>
+      </Panel>
 
       <Panel title={`Top organic search phrases — ${win}d`} source="Yandex Metrika · RU contour" pad={false}>
         <div className="wa-table-scroll">

@@ -29,12 +29,15 @@ EASYINVOICE_SERIAL = ""
 # Marketplace bridge (2026-12-02): vn_marketplace_orders -> issued e-invoice.
 # Report: GET /bridge/marketplace/candidates. Issue run: POST /bridge/marketplace/submit
 # (Owner 2026-11-20: unattended, no release button; release actor "bridge-auto").
-# ON by Owner approval 2 Dec 2026 ("да", Justina session); limit 1 per run.
+# ON by Owner approval 2 Dec 2026 ("да", Justina session). Owner order 2 Dec 2026:
+# marketplace e-invoices flow automatically, up to 20 per run.
 # With "1" the scheduled run below also submits once per completed daily
-# erp-order-vn load (orders loaded by Tet at 22:00 Vietnam time).
+# erp-order-vn load (orders loaded by Tet at 22:00 Vietnam time). The amount of an
+# order comes from its row in vn_marketplace_order_finance (POST
+# /bridge/marketplace/finance, written by the same daily pass).
 VN_BRIDGE_SUBMIT = "1"
-# Orders issued per run (cap 20). "1" so the first live run issues exactly one.
-VN_BRIDGE_SUBMIT_LIMIT = "1"
+# Orders issued per run (cap 20).
+VN_BRIDGE_SUBMIT_LIMIT = "20"
 VN_BRIDGE_ELIGIBLE_STATUSES = '{"shopee":["Completed","Order Received","Delivered"],"lazada":["Confirmed","Delivered"]}'
 # VAT rate is finance configuration (Justina, 2026-12-02): 8 % reduced rate.
 VN_BRIDGE_VAT_RATE = "8"

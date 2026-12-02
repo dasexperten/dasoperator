@@ -59,6 +59,7 @@ function world({ existingProviderIkeys = [], rejectReleasePayload = false } = {}
     "0095_vn_einvoice.sql",
     "0142_vn_einvoice_manual.sql",
     "0168_vn_marketplace_orders.sql",
+    "0170_vn_marketplace_order_finance.sql",
   ])
     sql.exec(migration(m));
   sql.exec(`INSERT INTO vn_marketplace_shops VALUES ('shopee','s1','shop','ref'),('lazada','l1','shop','ref')`);
@@ -164,11 +165,11 @@ test("gate 0 (production default): submit makes zero network calls and zero DB r
   assert.equal(w.dbCalls(), 0);
 });
 
-test("wrangler.toml ships the gate off, limit 1, finance VAT 8 + payment TM/CK, buyer rule from EasyInvoice", () => {
+test("wrangler.toml ships the gate on, limit 20, finance VAT 8 + payment TM/CK, buyer rule from EasyInvoice", () => {
   const toml = readFileSync(new URL("../wrangler.toml", import.meta.url), "utf8");
   const v = (k) => new RegExp(`^${k} = (.*)$`, "m").exec(toml)?.[1];
   assert.equal(v("VN_BRIDGE_SUBMIT"), '"1"');
-  assert.equal(v("VN_BRIDGE_SUBMIT_LIMIT"), '"1"');
+  assert.equal(v("VN_BRIDGE_SUBMIT_LIMIT"), '"20"');
   assert.equal(v("VN_BRIDGE_VAT_RATE"), '"8"');
   assert.match(v("VN_BRIDGE_VAT_EVIDENCE_REF"), /^"Nghị định 174\/2025\/NĐ-CP, Điều 1 khoản 2 điểm a; hiệu lực 01\.07\.2025–31\.12\.2026"$/);
   assert.equal(v("VN_BRIDGE_PAYMENT_METHOD"), '"TM/CK"');
@@ -398,4 +399,46 @@ test("scheduled run: an existing provider Ikey is held, never imported or issued
   assert.equal(r.outcomes[0].error, "verified_draft_required");
   assert.equal(count(w.calls, "importInvoice"), 0);
   assert.equal(count(w.calls, "issueInvoices"), 0);
+});
+
+test("finance row: a multi-item order with a shop voucher is issued end to end at merchandise minus seller discount, limit 20", async () => {
+  const w = world();
+  w.sql.prepare(`INSERT INTO vn_marketplace_orders
+    (marketplace, shop_id, order_id, created_at, status, total_amount, items_json, source_ref)
+    VALUES ('shopee','s1','261130MULTIFIN',1764400000,'Completed',150000,?,'shopee src')`).run(
+    JSON.stringify([{ name: "A", sku: "DE201", quantity: 2 }, { name: "B", sku: "DE203", quantity: 1 }]),
+  );
+  const env = { ...w.env, VN_BRIDGE_SUBMIT: "1", VN_BRIDGE_SUBMIT_LIMIT: "20" };
+  const fin = await (await bridge.bridgeRoutes(
+    new Request("https://x/bridge/marketplace/finance", {
+      method: "POST",
+      headers: { authorization: "Bearer s" },
+      body: JSON.stringify({ rows: [{
+        marketplace: "shopee", order_id: "261130MULTIFIN",
+        merchandise_gross: 200000, seller_discount: 20000, platform_discount: 30000,
+        buyer_shipping: 15000, shipping_rebate: 15000, fees: 18000, payout: 162000,
+        items: [
+          { sku: "DE201", name: "A", quantity: 2, unit_price_original: 50000 },
+          { sku: "DE203", name: "B", quantity: 1, unit_price_original: 100000 },
+        ],
+        seller_funded_evidence: "Shop voucher 20K", source_ref: "Shopee Order Details + My Income",
+      }] }),
+    }),
+    env,
+  )).json();
+  assert.equal(fin.accepted, 1, JSON.stringify(fin));
+  const r = await (await submit(env)).json();
+  assert.equal(r.limit, 20);
+  assert.deepEqual(r.outcomes.map((x) => [x.key, x.state]), [
+    ["shopee:2611028BH5GRDG", "issued"],
+    ["shopee:261105FTSSRFJH", "issued"],
+    ["shopee:261130MULTIFIN", "issued"],
+  ]);
+  const inv = w.provider.get("swh-shopee-261130MULTIFIN");
+  assert.equal(inv.Total + inv.TaxAmount, 180000);
+  const order = JSON.parse(
+    w.sql.prepare("SELECT normalized_order_json j FROM vn_einvoice_documents WHERE source_order_id='261130MULTIFIN'").get().j,
+  );
+  assert.deepEqual(order.items.map((x) => x.gross_amount), [90000, 90000]);
+  assert.ok(!w.calls.some((c) => JSON.stringify(c.body).includes("530124445322445")));
 });

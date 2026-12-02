@@ -1,5 +1,6 @@
 import { repairOperationLinks } from "./operation-link";
 import { manualRoutes, runManual } from './manual-workflow';
+import { bridgeRoutes } from './marketplace-bridge';
 import { matchedInvoice, invoiceStage } from './manual-order';
 // @ts-expect-error Cloudflare runtime API documented for current compatibility date
 import { createHash } from 'node:crypto';
@@ -37,6 +38,7 @@ interface Env extends BaseEnv {
   SWIFTHUB_INGEST_SECRET?: string;
   // Present only while a demo acceptance run is open; deleted afterwards.
   EASYINVOICE_UAT_SECRET?: string;
+  VN_BRIDGE_SUBMIT?: string;
 }
 
 interface IngestEvent {
@@ -537,6 +539,7 @@ async function health(env: Env): Promise<Response> {
       ? 'circular_78_empty'
       : 'explicit',
     ingress_configured: Boolean(env.SWIFTHUB_INGEST_SECRET),
+    marketplace_bridge_submit: env.VN_BRIDGE_SUBMIT === '1' ? 'on' : 'off',
     last_run: lastRun,
     documents: counts,
   });
@@ -694,6 +697,7 @@ export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
     if (url.pathname.startsWith('/manual/')) return manualRoutes(request, env);
+    if (url.pathname.startsWith('/bridge/')) return bridgeRoutes(request, env);
     if (request.method === 'GET' && url.pathname === '/health') return health(env);
     if (request.method === 'POST' && url.pathname === '/webhooks/swifthub') return ingest(request, env);
     if (request.method === 'POST' && url.pathname === '/run') {

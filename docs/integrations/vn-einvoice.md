@@ -303,3 +303,22 @@ manual or XML documents and no unlinked invoices as of this deployment. The
 raw SwiftHub adapter remains absent. Legacy XML commands without normalized
 buyer, item, VAT and channel facts cannot produce a truthful sale record; this
 change does not infer those facts or claim to poll marketplace/provider portals.
+
+## Marketplace bridge (2026-12-02)
+
+`workers/erp-vn-einvoice/src/marketplace-bridge.ts` turns `vn_marketplace_orders`
+rows into candidate `ManualOrder`s. It is read-only: no EasyInvoice call, no D1 write.
+
+- `GET /bridge/marketplace/candidates` (Bearer `ERP_RUN_SECRET`) returns counts and VND
+  totals for `ready`, `held` (grouped by missing fact), `already_documented`, `not_eligible`,
+  plus every order with its reasons.
+- Eligible statuses are config (`VN_BRIDGE_ELIGIBLE_STATUSES`); Cancelled/Canceled,
+  Package Returned, To Ship and Shipped are always excluded.
+- An order linked by channel + order id to any `vn_einvoice_documents` row is skipped;
+  Lazada `530124445322445` (invoice No 1) is additionally hard-locked.
+- Missing facts hold the order: `buyer_identity`, `payment_method` (secret
+  `VN_BRIDGE_FACTS_JSON`, never in git), `vat_rate_unconfirmed` (`VN_BRIDGE_VAT_RATE` plus
+  `VN_BRIDGE_VAT_EVIDENCE_REF`, set only after finance confirms), `per_item_gross_multi_item`,
+  `voucher_shipping_evidence` (`VN_BRIDGE_VOUCHER_FREE`).
+- `VN_BRIDGE_SUBMIT = "0"`: `POST /bridge/marketplace/submit` refuses. Submission from the
+  bridge is not built; drafts are created only via `POST /manual/orders` with a named actor.

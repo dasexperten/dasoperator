@@ -26,6 +26,20 @@ EASYINVOICE_PATTERN = "1C26MAA"
 # Circular 78 combines the former template and symbol in Pattern. EasyInvoice
 # v8 requires an explicitly empty Serial for patterns such as 1C26TAA.
 EASYINVOICE_SERIAL = ""
+# Marketplace bridge (2026-12-02): vn_marketplace_orders -> candidate ManualOrder.
+# Read-only report at GET /bridge/marketplace/candidates. Provider drafts from
+# marketplace orders stay OFF until the Owner approves: VN_BRIDGE_SUBMIT = "0".
+VN_BRIDGE_SUBMIT = "0"
+VN_BRIDGE_ELIGIBLE_STATUSES = '{"shopee":["Completed","Order Received","Delivered"],"lazada":["Confirmed","Delivered"]}'
+# VAT rate is finance configuration: empty until Justina confirms rate + evidence.
+VN_BRIDGE_VAT_RATE = ""
+VN_BRIDGE_VAT_EVIDENCE_REF = ""
+# Unit used on the tax-accepted Lazada invoice No 1 (26 Oct 2026).
+VN_BRIDGE_UNIT = "Tuýp"
+# Single-item orders verified voucher- and shipping-free (gross = buyer payment).
+VN_BRIDGE_VOUCHER_FREE = '{"shopee:2611028BH5GRDG":"organizacia knowledge/work-reports/2026-11-23-shopee-einvoice-reconciliation.md: merchandise = buyer payment 99000 VND, zero shipping and vouchers"}'
+# Buyer identity and payment method come only from the secret VN_BRIDGE_FACTS_JSON
+# (personal data, never in git). Absent -> candidates are held.
 
 [triggers]
 # Owner 2026-10-12: hourly, Vietnam working hours only — Mon–Fri 08:05–17:05 Ho Chi Minh

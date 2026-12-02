@@ -149,3 +149,14 @@ test('uncertain prior submission keeps verification even without completed_at', 
   assert.equal(calls.length, 1); assert.match(calls[0], /getInvoicesByIkeys$/);
   assert.equal(f.writes.some(w => w.values[0] === 'manual_review'), false);
 });
+test('scheduled queue run calls the marketplace bridge behind its gate', async () => {
+  const off = fixture();
+  const offBody = await (await runQueue(off)).json();
+  assert.match(offBody.note, /bridge=gate_off/);
+  const on = fixture();
+  on.env.VN_BRIDGE_SUBMIT = '1';
+  const onBody = await (await runQueue(on)).json();
+  // No completed erp-order-vn load in this fixture: nothing claimed, nothing sent.
+  assert.match(onBody.note, /bridge=no_completed_order_load/);
+  assert.equal(on.writes.some(w => /crm_sync_state/.test(w.sql)), false);
+});

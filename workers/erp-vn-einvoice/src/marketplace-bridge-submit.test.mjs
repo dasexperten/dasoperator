@@ -164,14 +164,14 @@ test("gate 0 (production default): submit makes zero network calls and zero DB r
   assert.equal(w.dbCalls(), 0);
 });
 
-test("wrangler.toml ships the gate off, limit 1, VAT and payment empty, buyer rule from EasyInvoice", () => {
+test("wrangler.toml ships the gate off, limit 1, finance VAT 8 + payment TM/CK, buyer rule from EasyInvoice", () => {
   const toml = readFileSync(new URL("../wrangler.toml", import.meta.url), "utf8");
   const v = (k) => new RegExp(`^${k} = (.*)$`, "m").exec(toml)?.[1];
   assert.equal(v("VN_BRIDGE_SUBMIT"), '"0"');
   assert.equal(v("VN_BRIDGE_SUBMIT_LIMIT"), '"1"');
-  assert.equal(v("VN_BRIDGE_VAT_RATE"), '""');
-  assert.equal(v("VN_BRIDGE_VAT_EVIDENCE_REF"), '""');
-  assert.equal(v("VN_BRIDGE_PAYMENT_METHOD"), '""');
+  assert.equal(v("VN_BRIDGE_VAT_RATE"), '"8"');
+  assert.match(v("VN_BRIDGE_VAT_EVIDENCE_REF"), /^"Nghị định 174\/2025\/NĐ-CP, Điều 1 khoản 2 điểm a; hiệu lực 01\.07\.2025–31\.12\.2026"$/);
+  assert.equal(v("VN_BRIDGE_PAYMENT_METHOD"), '"TM/CK"');
   const buyer = JSON.parse(v("VN_BRIDGE_DEFAULT_BUYER").slice(1, -1));
   assert.equal(buyer.name, "Bán cho người tiêu dùng");
   assert.equal(buyer.kind, "consumer");
@@ -181,7 +181,7 @@ test("wrangler.toml ships the gate off, limit 1, VAT and payment empty, buyer ru
   assert.match(buyer.evidence_ref, /Hung Nguyen/);
 });
 
-test("with shipped config every order is held: VAT, payment and buyer address are named", async () => {
+test("with shipped config every order is held only on the unconfirmed buyer address", async () => {
   const toml = readFileSync(new URL("../wrangler.toml", import.meta.url), "utf8");
   const v = (k) => new RegExp(`^${k} = (.*)$`, "m").exec(toml)[1].slice(1, -1);
   const w = world();
@@ -196,7 +196,9 @@ test("with shipped config every order is held: VAT, payment and buyer address ar
   const report = await bridge.candidateReport(env);
   const c = report.candidates.find((x) => x.order_id === "2611028BH5GRDG");
   assert.equal(c.category, "held");
-  assert.deepEqual(c.reasons, ["buyer_address_unconfirmed", "payment_method", "vat_rate_unconfirmed"]);
+  assert.deepEqual(c.reasons, ["buyer_address_unconfirmed"]);
+  assert.equal(bridge.bridgeConfig(env).vatRate, 8);
+  assert.equal(bridge.bridgeConfig(env).paymentMethod, "TM/CK");
   const r = await (await submit(env)).json();
   assert.equal(r.processed, 0);
   assert.equal(w.calls.length, 0);
@@ -331,5 +333,72 @@ test("an issue-day release that slips past its day is held, never issued with th
   const done = await workflow.processManual(env, row.id);
   assert.equal(done.state, "manual_review");
   assert.equal(done.provider_message, "issue_day_passed_before_issue");
+  assert.equal(count(w.calls, "issueInvoices"), 0);
+});
+
+// Daily unattended run: erp-order-vn alarm rows live in the shared crm_sync_state.
+const withState = (w) => {
+  w.sql.exec("CREATE TABLE IF NOT EXISTS crm_sync_state (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at INTEGER NOT NULL)");
+  return (day, state) =>
+    w.sql.prepare("INSERT OR REPLACE INTO crm_sync_state VALUES (?,?,0)").run(`erp-order-vn:${day}`, JSON.stringify({ state }));
+};
+
+test("scheduled run, gate 0: nothing read, nothing sent, even with a completed load", async () => {
+  const w = world();
+  withState(w)("2026-12-01", "completed");
+  const before = w.dbCalls();
+  for (const gate of [undefined, "0", ""]) {
+    const r = await bridge.scheduledBridgeRun({ ...w.env, VN_BRIDGE_SUBMIT: gate });
+    assert.deepEqual(r, { ran: false, reason: "gate_off" });
+  }
+  assert.equal(w.dbCalls(), before);
+  assert.equal(w.calls.length, 0);
+});
+
+test("scheduled run waits for the daily order load, then submits once per completed load within the limit", async () => {
+  const w = world();
+  const alarm = withState(w);
+  const env = { ...w.env, VN_BRIDGE_SUBMIT: "1" };
+  assert.equal((await bridge.scheduledBridgeRun(env)).reason, "no_completed_order_load");
+  alarm("2026-12-01", "working");
+  assert.equal((await bridge.scheduledBridgeRun(env)).reason, "order_load_in_progress");
+  alarm("2026-12-01", "blocked");
+  assert.equal((await bridge.scheduledBridgeRun(env)).reason, "no_completed_order_load");
+  assert.equal(w.calls.length, 0);
+
+  alarm("2026-12-01", "completed");
+  const first = await bridge.scheduledBridgeRun(env);
+  assert.equal(first.ran, true);
+  assert.equal(first.load, "erp-order-vn:2026-12-01");
+  assert.equal(first.processed, 1); // limit 1
+  assert.equal(first.outcomes[0].state, "issued");
+  assert.equal(w.calls[0].endpoint, "getInvoicesByIkeys"); // Ikey preflight first
+  const mark = JSON.parse(w.sql.prepare("SELECT value FROM crm_sync_state WHERE key='vn-bridge-submit:2026-12-01'").get().value);
+  assert.equal(mark.state, "done");
+  assert.equal(mark.result.processed, 1);
+
+  // Hourly ticks the same day do nothing more.
+  const n = w.calls.length;
+  assert.equal((await bridge.scheduledBridgeRun(env)).reason, "already_ran_for_load");
+  assert.equal(w.calls.length, n);
+
+  // Next completed load: next order; Lazada invoice No 1 is never sent.
+  alarm("2026-12-02", "completed");
+  const second = await bridge.scheduledBridgeRun(env);
+  assert.equal(second.processed, 1);
+  assert.equal(second.outcomes[0].key, "shopee:261105FTSSRFJH");
+  alarm("2026-12-03", "completed");
+  const third = await bridge.scheduledBridgeRun(env);
+  assert.equal(third.processed, 0);
+  assert.equal(count(w.calls, "issueInvoices"), 2);
+  assert.ok(!w.calls.some((c) => JSON.stringify(c.body).includes("530124445322445")));
+});
+
+test("scheduled run: an existing provider Ikey is held, never imported or issued", async () => {
+  const w = world({ existingProviderIkeys: ["swh-shopee-2611028BH5GRDG"] });
+  withState(w)("2026-12-01", "completed");
+  const r = await bridge.scheduledBridgeRun({ ...w.env, VN_BRIDGE_SUBMIT: "1" });
+  assert.equal(r.outcomes[0].error, "verified_draft_required");
+  assert.equal(count(w.calls, "importInvoice"), 0);
   assert.equal(count(w.calls, "issueInvoices"), 0);
 });

@@ -1,6 +1,6 @@
 import { repairOperationLinks } from "./operation-link";
 import { manualRoutes, runManual } from './manual-workflow';
-import { bridgeRoutes, submitLimit } from './marketplace-bridge';
+import { bridgeRoutes, scheduledBridgeRun, submitLimit } from './marketplace-bridge';
 import { matchedInvoice, invoiceStage } from './manual-order';
 // @ts-expect-error Cloudflare runtime API documented for current compatibility date
 import { createHash } from 'node:crypto';
@@ -484,6 +484,11 @@ async function queueRun(env: Env, dry: boolean): Promise<{ rows: number; note: s
   if (dry) return { rows: 0, note: `dry · ready=${ready.ready} · blockers=${ready.blockers.join(',') || 'none'}` };
   await repairOperationLinks(env);
   const manualHandled = await runManual(env);
+  // Daily marketplace bridge: gate VN_BRIDGE_SUBMIT, once per completed erp-order-vn load.
+  const bridge = await scheduledBridgeRun(env as Parameters<typeof scheduledBridgeRun>[0]);
+  const bridgeNote = 'processed' in bridge ? `bridge=${bridge.processed}`
+    : 'error' in bridge ? `bridge=error:${bridge.error}`
+    : `bridge=${'reason' in bridge ? bridge.reason : 'unknown'}`;
   if (!ready.ready || !ready.config) {
     const now = Math.floor(Date.now() / 1000);
     await env.DB.prepare(
@@ -491,7 +496,7 @@ async function queueRun(env: Env, dry: boolean): Promise<{ rows: number; note: s
           SET state='blocked_config', provider_message=?, next_attempt_at=NULL, updated_at=?
         WHERE workflow='xml' AND state IN ('received','checking','submitting','verify_pending','blocked_config')`,
     ).bind(ready.blockers.join(','), now).run();
-    return { rows: manualHandled, note: `manual=${manualHandled} · legacy blocked · ${ready.blockers.join(',')}` };
+    return { rows: manualHandled, note: `manual=${manualHandled} · ${bridgeNote} · legacy blocked · ${ready.blockers.join(',')}` };
   }
   const now = Math.floor(Date.now() / 1000);
   const rows = await env.DB.prepare(
@@ -507,7 +512,7 @@ async function queueRun(env: Env, dry: boolean): Promise<{ rows: number; note: s
     await processDocument(env, row, ready.config);
     handled++;
   }
-  return { rows: handled + manualHandled, note: `ready · xml=${handled} · manual=${manualHandled}` };
+  return { rows: handled + manualHandled, note: `ready · xml=${handled} · manual=${manualHandled} · ${bridgeNote}` };
 }
 
 async function health(env: Env): Promise<Response> {

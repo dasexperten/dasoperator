@@ -82,7 +82,8 @@ export async function confirmPendingContent(env: Env, options: { limit?: number;
       let seen: any = await instagramPostFallback(env, { url, cacheForMs: DAY });
       // A reading saved before 18.11 has no caption or video; it is read once more.
       if (seen?.status === 'ok' && seen.v !== 2 && row.collab_status !== 'confirmed') seen = await instagramPostFallback(env, { url, cacheForMs: 0 });
-      if (seen?.status === 'budget_exhausted') { totals.budget_exhausted = true; totals.waiting++; if (row.collab_status !== 'confirmed') continue; }
+      // Owner 2026-12-02: an Apify monthly-limit refusal is not «Instagram shows nothing»; the reel is not parked for a week.
+      if (seen?.status === 'budget_exhausted' || seen?.status === 'limit_reached') { totals.budget_exhausted = true; totals.waiting++; if (row.collab_status !== 'confirmed') continue; }
       else if (seen?.status === 'pending') { totals.waiting++; totals.pending_ids.push(row.id); if (row.collab_status !== 'confirmed') continue; }
       const read = seen?.status === 'ok';
       if (read && [seen.views, seen.likes, seen.comments].some((v: unknown) => v !== null && v !== undefined)) {

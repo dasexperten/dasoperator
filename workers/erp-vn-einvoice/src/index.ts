@@ -1,6 +1,6 @@
 import { repairOperationLinks } from "./operation-link";
 import { manualRoutes, runManual } from './manual-workflow';
-import { bridgeRoutes } from './marketplace-bridge';
+import { bridgeRoutes, submitLimit } from './marketplace-bridge';
 import { matchedInvoice, invoiceStage } from './manual-order';
 // @ts-expect-error Cloudflare runtime API documented for current compatibility date
 import { createHash } from 'node:crypto';
@@ -39,6 +39,7 @@ interface Env extends BaseEnv {
   // Present only while a demo acceptance run is open; deleted afterwards.
   EASYINVOICE_UAT_SECRET?: string;
   VN_BRIDGE_SUBMIT?: string;
+  VN_BRIDGE_SUBMIT_LIMIT?: string;
 }
 
 interface IngestEvent {
@@ -540,6 +541,7 @@ async function health(env: Env): Promise<Response> {
       : 'explicit',
     ingress_configured: Boolean(env.SWIFTHUB_INGEST_SECRET),
     marketplace_bridge_submit: env.VN_BRIDGE_SUBMIT === '1' ? 'on' : 'off',
+    marketplace_bridge_limit: submitLimit(env.VN_BRIDGE_SUBMIT_LIMIT),
     last_run: lastRun,
     documents: counts,
   });

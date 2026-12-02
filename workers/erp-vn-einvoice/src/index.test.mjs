@@ -17,7 +17,7 @@ const compiled = await build({
   bundle: true, write: false, platform: 'node', format: 'esm',
   plugins: [{ name: 'run-log', setup(b) {
     b.onResolve({ filter: /manual-workflow$/ }, () => ({ path: 'manual-stub', namespace: 'manual-stub' }));
-    b.onLoad({ filter: /.*/, namespace: 'manual-stub' }, () => ({ contents: 'export async function runManual(){return 0}; export async function manualRoutes(){return new Response(null,{status:404})}' }));
+    b.onLoad({ filter: /.*/, namespace: 'manual-stub' }, () => ({ contents: 'export async function runManual(){return 0}; export async function manualRoutes(){return new Response(null,{status:404})}; export async function createManualOrder(){throw new Error("stub")}; export async function processManual(){throw new Error("stub")}; export function publicManual(r){return r}' }));
     b.onResolve({ filter: /_shared\/run$/ }, () => ({ path: 'run-log', namespace: 'test' }));
     b.onLoad({ filter: /.*/, namespace: 'test' }, () => ({ contents:
       'export async function runLogged(env, name, cron, job) { return await job(env, false); }' }));

@@ -206,8 +206,6 @@ test("submit gate is off by default and never reaches the provider", async () =>
   const off = await bridge.bridgeRoutes(req("/bridge/marketplace/submit", "POST"), env);
   assert.equal(off.status, 409);
   assert.equal((await off.json()).error, "bridge_submit_disabled");
-  const on = await bridge.bridgeRoutes(req("/bridge/marketplace/submit", "POST"), { ...env, VN_BRIDGE_SUBMIT: "1" });
-  assert.equal(on.status, 501);
   const report = await bridge.bridgeRoutes(req("/bridge/marketplace/candidates"), env);
   assert.equal(report.status, 200);
   assert.equal(writes(), 0);

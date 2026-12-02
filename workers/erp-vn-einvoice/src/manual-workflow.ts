@@ -338,7 +338,9 @@ type ReleaseRequest = {
   requested_by: string;
   requested_at: string;
   invoice_date: string;
-  date_source: "EasyInvoice.ArisingDate";
+  // issue_day: the invoice is dated the day it is issued, never backdated
+  // (marketplace bridge, finance rule 2026-12-02).
+  date_source: "EasyInvoice.ArisingDate" | "issue_day";
   provider_ikey: string;
   provider_readback_r2_key: string;
   source_request_r2_key: string;
@@ -351,11 +353,15 @@ function dateFromProvider(value: unknown): string {
   if (!match) throw new Error("provider_invoice_date_invalid");
   return validTransferDate(`${match[3]}-${match[2]}-${match[1]}`);
 }
+export type ReleaseDating = "provider_draft" | "issue_day";
+export const vietnamToday = () =>
+  new Date(Date.now() + 7 * 3600_000).toISOString().slice(0, 10);
 async function releaseIntent(
   env: ManualEnv,
   row: ManualRow,
   invoice: Record<string, any>,
   actor?: string,
+  dating: ReleaseDating = "provider_draft",
 ): Promise<ReleaseRequest | null> {
   const object = await env.DOCS.get(row.request_r2_key);
   const source = object ? JSON.parse(await object.text()) : null;
@@ -363,7 +369,7 @@ async function releaseIntent(
     const saved = source.release_request as ReleaseRequest;
     if (
       saved.provider_ikey !== row.ikey ||
-      saved.date_source !== "EasyInvoice.ArisingDate" ||
+      !["EasyInvoice.ArisingDate", "issue_day"].includes(saved.date_source) ||
       !saved.requested_by ||
       !saved.requested_at
     )
@@ -377,8 +383,11 @@ async function releaseIntent(
   const intent: ReleaseRequest = {
     requested_by: actor,
     requested_at: new Date().toISOString(),
-    invoice_date: dateFromProvider(invoice.ArisingDate),
-    date_source: "EasyInvoice.ArisingDate",
+    invoice_date:
+      dating === "issue_day"
+        ? validTransferDate(vietnamToday())
+        : dateFromProvider(invoice.ArisingDate),
+    date_source: dating === "issue_day" ? "issue_day" : "EasyInvoice.ArisingDate",
     provider_ikey: row.ikey,
     provider_readback_r2_key: latest?.response_r2_key ?? "",
     source_request_r2_key: row.request_r2_key,
@@ -409,6 +418,7 @@ export async function processManual(
   env: ManualEnv,
   id: string,
   releaseActor?: string,
+  releaseDating: ReleaseDating = "provider_draft",
 ): Promise<ManualRow | null> {
   const lease = crypto.randomUUID();
   const locked = await env.DB.prepare(
@@ -485,7 +495,22 @@ export async function processManual(
         await miss(env, row, "issue_result_not_yet_visible");
         return read(env, id);
       }
-      const release = await releaseIntent(env, row, inv, releaseActor);
+      const release = await releaseIntent(
+        env,
+        row,
+        inv,
+        releaseActor,
+        releaseDating,
+      );
+      // An issue-day release that did not finish on its day is never issued
+      // with the old date: it waits for a person.
+      if (
+        release?.date_source === "issue_day" &&
+        release.invoice_date !== vietnamToday()
+      ) {
+        await hold(env, row, "issue_day_passed_before_issue");
+        return read(env, id);
+      }
       if (!row.transfer_at && !release) {
         await files(env, row, cfg, true);
         await update(env, id, {
@@ -645,6 +670,102 @@ async function validateAdoption(
     throw new Error("adoption_items_mismatch");
   return textField(src.provider_draft.Ikey, "provider_ikey", 120);
 }
+// The one path that creates a manual document from an order (POST /manual/orders
+// and the marketplace bridge). Idempotent by channel + source_order_id; creates
+// at most an unsigned provider draft. Release needs a separate explicit actor.
+export async function createManualOrder(
+  env: ManualEnv,
+  body: any,
+  actor: string,
+): Promise<{ status: number; body: Record<string, unknown> }> {
+  const reply = (value: Record<string, unknown>, status = 200) => ({
+    status,
+    body: value,
+  });
+  const order = normalizeOrder(body);
+  let ikey = manualIkey(order);
+  const existing = await env.DB.prepare(
+    "SELECT * FROM vn_einvoice_documents WHERE workflow='manual' AND source_order_id=? AND json_extract(normalized_order_json,'$.channel')=? LIMIT 1",
+  )
+    .bind(order.source_order_id, order.channel)
+    .first<ManualRow>();
+  if (existing) {
+    if (
+      existing.workflow !== "manual" ||
+      existing.normalized_order_json !== JSON.stringify(order)
+    )
+      return reply({ ok: false, error: "existing_order_differs" }, 409);
+    const operation_id = await ensureOperationLink(env, existing, actor);
+    return reply({
+      ok: true,
+      idempotent: true,
+      document: publicManual({
+        ...existing,
+        operation_id: operation_id ?? existing.operation_id,
+      }),
+    });
+  }
+  if (body.adopt_extraction_id)
+    ikey = await validateAdoption(
+      env,
+      textField(body.adopt_extraction_id, "adopt_extraction_id", 120),
+      order,
+    );
+  const id = crypto.randomUUID(),
+    requestKey = `vn-einvoice/${id}/manual-order.json`;
+  await env.DOCS.put(
+    requestKey,
+    JSON.stringify({
+      order,
+      recorded_by: actor,
+      recorded_at: new Date().toISOString(),
+      adopt_extraction_id: body.adopt_extraction_id ?? null,
+    }),
+    { httpMetadata: { contentType: "application/json" } },
+  );
+  try {
+    await env.DB.prepare(
+      `INSERT INTO vn_einvoice_documents(id,source,source_event_id,source_order_id,action,ikey,pattern,serial,state,request_r2_key,created_at,updated_at,workflow,normalized_order_json,provider_phase) VALUES(?,?,?,?, 'issue',?,?,?,'received',?,?,?,'manual',?,?)`,
+    )
+      .bind(
+        id,
+        `manual_${order.channel}`,
+        `manual:${order.channel}:${order.source_order_id}`,
+        order.source_order_id,
+        ikey,
+        env.EASYINVOICE_PATTERN || null,
+        env.EASYINVOICE_SERIAL ?? null,
+        requestKey,
+        now(),
+        now(),
+        JSON.stringify(order),
+        body.adopt_extraction_id ? "adopt" : "draft_create",
+      )
+      .run();
+  } catch (e) {
+    const found = await env.DB.prepare(
+      "SELECT * FROM vn_einvoice_documents WHERE ikey=?",
+    )
+      .bind(ikey)
+      .first<ManualRow>();
+    if (found && found.normalized_order_json === JSON.stringify(order)) {
+      const operation_id = await ensureOperationLink(env, found, actor);
+      return reply({
+        ok: true,
+        idempotent: true,
+        document: publicManual({
+          ...found,
+          operation_id: operation_id ?? found.operation_id,
+        }),
+      });
+    }
+    throw e;
+  }
+  const saved = await read(env, id);
+  if (saved) await ensureOperationLink(env, saved, actor);
+  const row = await processManual(env, id);
+  return reply({ ok: true, document: row ? publicManual(row) : null }, 202);
+}
 export async function manualRoutes(
   request: Request,
   env: ManualEnv,
@@ -659,90 +780,12 @@ export async function manualRoutes(
   if (!actor) return json({ ok: false, error: "actor_required" }, 401);
   try {
     if (request.method === "POST" && url.pathname === "/manual/orders") {
-      const body = (await request.json()) as any,
-        order = normalizeOrder(body);
-      let ikey = manualIkey(order);
-      const existing = await env.DB.prepare(
-        "SELECT * FROM vn_einvoice_documents WHERE workflow='manual' AND source_order_id=? AND json_extract(normalized_order_json,'$.channel')=? LIMIT 1",
-      )
-        .bind(order.source_order_id, order.channel)
-        .first<ManualRow>();
-      if (existing) {
-        if (
-          existing.workflow !== "manual" ||
-          existing.normalized_order_json !== JSON.stringify(order)
-        )
-          return json({ ok: false, error: "existing_order_differs" }, 409);
-        const operation_id = await ensureOperationLink(env, existing, actor);
-        return json({
-          ok: true,
-          idempotent: true,
-          document: publicManual({
-            ...existing,
-            operation_id: operation_id ?? existing.operation_id,
-          }),
-        });
-      }
-      if (body.adopt_extraction_id)
-        ikey = await validateAdoption(
-          env,
-          textField(body.adopt_extraction_id, "adopt_extraction_id", 120),
-          order,
-        );
-      const id = crypto.randomUUID(),
-        requestKey = `vn-einvoice/${id}/manual-order.json`;
-      await env.DOCS.put(
-        requestKey,
-        JSON.stringify({
-          order,
-          recorded_by: actor,
-          recorded_at: new Date().toISOString(),
-          adopt_extraction_id: body.adopt_extraction_id ?? null,
-        }),
-        { httpMetadata: { contentType: "application/json" } },
+      const created = await createManualOrder(
+        env,
+        await request.json(),
+        actor,
       );
-      try {
-        await env.DB.prepare(
-          `INSERT INTO vn_einvoice_documents(id,source,source_event_id,source_order_id,action,ikey,pattern,serial,state,request_r2_key,created_at,updated_at,workflow,normalized_order_json,provider_phase) VALUES(?,?,?,?, 'issue',?,?,?,'received',?,?,?,'manual',?,?)`,
-        )
-          .bind(
-            id,
-            `manual_${order.channel}`,
-            `manual:${order.channel}:${order.source_order_id}`,
-            order.source_order_id,
-            ikey,
-            env.EASYINVOICE_PATTERN || null,
-            env.EASYINVOICE_SERIAL ?? null,
-            requestKey,
-            now(),
-            now(),
-            JSON.stringify(order),
-            body.adopt_extraction_id ? "adopt" : "draft_create",
-          )
-          .run();
-      } catch (e) {
-        const found = await env.DB.prepare(
-          "SELECT * FROM vn_einvoice_documents WHERE ikey=?",
-        )
-          .bind(ikey)
-          .first<ManualRow>();
-        if (found && found.normalized_order_json === JSON.stringify(order)) {
-          const operation_id = await ensureOperationLink(env, found, actor);
-          return json({
-            ok: true,
-            idempotent: true,
-            document: publicManual({
-              ...found,
-              operation_id: operation_id ?? found.operation_id,
-            }),
-          });
-        }
-        throw e;
-      }
-      const saved = await read(env, id);
-      if (saved) await ensureOperationLink(env, saved, actor);
-      const row = await processManual(env, id);
-      return json({ ok: true, document: row ? publicManual(row) : null }, 202);
+      return json(created.body, created.status);
     }
     const match =
       /^\/manual\/orders\/([^/]+)\/(transfer|reconcile|issue|operation)$/.exec(

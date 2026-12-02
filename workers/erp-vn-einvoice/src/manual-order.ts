@@ -10,6 +10,9 @@ export interface ManualOrder {
     name: string;
     address: string;
     tax_code?: string;
+    // Only for the provider's anonymous-consumer buyer: the written source that
+    // permits an empty CusAddress. Without it an address is always required.
+    address_waiver_ref?: string;
   };
   payment_method: string;
   items: Array<{
@@ -25,6 +28,9 @@ export interface ManualOrder {
   shipping_discount: number;
   total_gross: number;
 }
+// EasyInvoice (SoftDreams, Hung Nguyen, Zalo "API SUPPORT FOR ARAM BADALYAN",
+// 2 Dec 2026): consumer without tax code and without information.
+export const ANONYMOUS_CONSUMER_NAME = "Bán cho người tiêu dùng";
 export function textField(value: unknown, name: string, max = 500): string {
   if (typeof value !== "string" || !value.trim() || value.length > max)
     throw new Error(`${name}_required`);
@@ -84,6 +90,22 @@ export function validTransferMoment(value: unknown): string {
     ? validTransferDate(value)
     : validTimestamp(value, "actual_transfer_at");
 }
+function buyerAddress(b: Record<string, any>) {
+  const waivable =
+    b.kind === "consumer" &&
+    !b.tax_code &&
+    typeof b.name === "string" &&
+    b.name.trim() === ANONYMOUS_CONSUMER_NAME &&
+    (b.address ?? "") === "" &&
+    typeof b.address_waiver_ref === "string" &&
+    b.address_waiver_ref.trim();
+  if (!waivable)
+    return { address: textField(b.address, "buyer_address", 1000) };
+  return {
+    address: "",
+    address_waiver_ref: textField(b.address_waiver_ref, "address_waiver_ref", 2000),
+  };
+}
 export function normalizeOrder(input: unknown): ManualOrder {
   if (!input || typeof input !== "object") throw new Error("order_required");
   const v = input as Record<string, any>;
@@ -135,7 +157,7 @@ export function normalizeOrder(input: unknown): ManualOrder {
     buyer: {
       kind: v.buyer.kind,
       name: textField(v.buyer.name, "buyer_name"),
-      address: textField(v.buyer.address, "buyer_address", 1000),
+      ...buyerAddress(v.buyer),
       ...(v.buyer.tax_code
         ? { tax_code: textField(v.buyer.tax_code, "buyer_tax_code", 40) }
         : {}),

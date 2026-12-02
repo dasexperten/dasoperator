@@ -1,12 +1,30 @@
-// Vietnam marketplace orders (vn_marketplace_orders) -> candidate ManualOrder.
-// Read-only: this module never calls EasyInvoice and never writes to D1.
-// A fact the table does not hold is never invented: the candidate is HELD and
-// names the missing fact. Provider drafts stay off behind VN_BRIDGE_SUBMIT.
+// Vietnam marketplace orders (vn_marketplace_orders) -> ManualOrder -> issued
+// e-invoice. The candidate report is read-only. A fact the table or config does
+// not hold is never invented: the candidate is HELD and names the missing fact.
+// Issuance (Owner 2026-11-20 / 2026-12-02: unattended, no release button) runs
+// only behind VN_BRIDGE_SUBMIT=1, at most VN_BRIDGE_SUBMIT_LIMIT orders per run,
+// through the same create/process/release path as POST /manual/orders.
 import { normalizeOrder, type ManualOrder } from "./manual-order";
+import {
+  createManualOrder,
+  processManual,
+  publicManual,
+  type ManualEnv,
+  type ManualRow,
+} from "./manual-workflow";
 
-export interface BridgeEnv {
+export const BRIDGE_ACTOR = "bridge-auto";
+// Every order the bridge builds carries this prefix in source_evidence_ref, so
+// a draft left by an interrupted run is recognised and finished, never rebuilt.
+export const BRIDGE_EVIDENCE_PREFIX = "marketplace-bridge; ";
+export const MAX_SUBMIT_LIMIT = 20;
+
+export interface BridgeEnv extends Partial<Omit<ManualEnv, "DB">> {
   DB: D1Database;
   VN_BRIDGE_SUBMIT?: string;
+  VN_BRIDGE_SUBMIT_LIMIT?: string; // orders per run, default 1
+  VN_BRIDGE_PAYMENT_METHOD?: string; // PaymentMethod text, set by finance
+  VN_BRIDGE_DEFAULT_BUYER?: string; // JSON, provider's anonymous-consumer rule
   VN_BRIDGE_ELIGIBLE_STATUSES?: string; // JSON {"shopee":[...],"lazada":[...]}
   VN_BRIDGE_VAT_RATE?: string; // set only after finance (Justina) confirms
   VN_BRIDGE_VAT_EVIDENCE_REF?: string;
@@ -39,6 +57,15 @@ export interface OrderFacts {
   buyer?: ManualOrder["buyer"] & { evidence_ref?: string };
   payment_method?: string;
 }
+// Rule for a buyer the marketplace does not identify (no tax code, no data).
+// address "" is accepted only with address_waiver_ref (normalizeOrder).
+export interface DefaultBuyer {
+  kind: "consumer";
+  name: string;
+  address: string;
+  evidence_ref: string;
+  address_waiver_ref?: string;
+}
 
 export interface BridgeConfig {
   submitEnabled: boolean;
@@ -48,6 +75,9 @@ export interface BridgeConfig {
   unit: string | null;
   voucherFree: Record<string, string>;
   facts: Record<string, OrderFacts>;
+  paymentMethod: string | null;
+  defaultBuyer: DefaultBuyer | null;
+  submitLimit: number;
 }
 
 export const DEFAULT_ELIGIBLE: Record<string, string[]> = {
@@ -87,7 +117,38 @@ export function bridgeConfig(env: Partial<BridgeEnv>): BridgeConfig {
     unit: env.VN_BRIDGE_UNIT?.trim() || null,
     voucherFree: parseJson(env.VN_BRIDGE_VOUCHER_FREE, {}),
     facts: parseJson(env.VN_BRIDGE_FACTS_JSON, {}),
+    paymentMethod: env.VN_BRIDGE_PAYMENT_METHOD?.trim() || null,
+    defaultBuyer: defaultBuyer(env.VN_BRIDGE_DEFAULT_BUYER),
+    submitLimit: submitLimit(env.VN_BRIDGE_SUBMIT_LIMIT),
   };
+}
+
+function defaultBuyer(value: string | undefined): DefaultBuyer | null {
+  const b = parseJson<Partial<DefaultBuyer> | null>(value, null);
+  // A rule without its written source is not a rule.
+  if (
+    !b ||
+    b.kind !== "consumer" ||
+    typeof b.name !== "string" ||
+    !b.name.trim() ||
+    typeof b.evidence_ref !== "string" ||
+    !b.evidence_ref.trim()
+  )
+    return null;
+  return {
+    kind: "consumer",
+    name: b.name.trim(),
+    address: typeof b.address === "string" ? b.address.trim() : "",
+    evidence_ref: b.evidence_ref.trim(),
+    ...(typeof b.address_waiver_ref === "string" && b.address_waiver_ref.trim()
+      ? { address_waiver_ref: b.address_waiver_ref.trim() }
+      : {}),
+  };
+}
+
+export function submitLimit(value: string | undefined): number {
+  const n = Number(value?.trim() || "1");
+  return Number.isSafeInteger(n) && n >= 1 ? Math.min(n, MAX_SUBMIT_LIMIT) : 1;
 }
 
 const norm = (s: string | null | undefined) =>
@@ -159,9 +220,13 @@ export function classify(
   else if (items.length === 1 && !cfg.voucherFree[key])
     missing.push("voucher_shipping_evidence");
   const facts = cfg.facts[key] ?? {};
-  if (!facts.buyer?.name || !facts.buyer?.address)
-    missing.push("buyer_identity");
-  if (!facts.payment_method) missing.push("payment_method");
+  // Per-order verified buyer first; otherwise the provider's default rule.
+  const buyer = facts.buyer?.name ? facts.buyer : cfg.defaultBuyer;
+  if (!buyer?.name) missing.push("buyer_identity");
+  else if (!buyer.address && !(buyer === cfg.defaultBuyer && cfg.defaultBuyer?.address_waiver_ref))
+    missing.push(buyer === cfg.defaultBuyer ? "buyer_address_unconfirmed" : "buyer_identity");
+  const paymentMethod = facts.payment_method || cfg.paymentMethod;
+  if (!paymentMethod) missing.push("payment_method");
   if (cfg.vatRate === null) missing.push("vat_rate_unconfirmed");
   if (!cfg.unit) missing.push("unit");
   if (missing.length) return { ...base, category: "held", reasons: missing };
@@ -170,11 +235,21 @@ export function classify(
   const candidate = {
     source_order_id: row.order_id,
     channel,
-    source_evidence_ref: `${row.source_ref}; order ${row.order_id}; ${cfg.voucherFree[key]}`,
+    source_evidence_ref:
+      `${BRIDGE_EVIDENCE_PREFIX}${row.source_ref}; order ${row.order_id}; ${cfg.voucherFree[key]}` +
+      (buyer === cfg.defaultBuyer ? `; buyer rule: ${cfg.defaultBuyer!.evidence_ref}` : ""),
     captured_at: new Date(row.created_at! * 1000).toISOString(),
     currency: "VND",
-    buyer: facts.buyer,
-    payment_method: facts.payment_method,
+    buyer: {
+      kind: buyer!.kind,
+      name: buyer!.name,
+      address: buyer!.address,
+      ...("tax_code" in buyer! && buyer.tax_code ? { tax_code: buyer.tax_code } : {}),
+      ...(buyer === cfg.defaultBuyer && cfg.defaultBuyer!.address_waiver_ref
+        ? { address_waiver_ref: cfg.defaultBuyer!.address_waiver_ref }
+        : {}),
+    },
+    payment_method: paymentMethod,
     items: [
       {
         sku: item.sku,
@@ -218,6 +293,7 @@ export function summarize(candidates: Candidate[], cfg: BridgeConfig) {
     }
   return {
     submit_enabled: cfg.submitEnabled,
+    submit_limit: cfg.submitLimit,
     orders: candidates.length,
     ready: bucket("ready"),
     held: { ...bucket("held"), by_missing_fact: heldByReason },
@@ -262,12 +338,108 @@ export async function bridgeRoutes(
   if (request.method === "GET" && url.pathname === "/bridge/marketplace/candidates")
     return json(await candidateReport(env));
   if (request.method === "POST" && url.pathname === "/bridge/marketplace/submit") {
-    // Owner gate: no provider draft from marketplace orders until approved.
+    // Owner gate first: with VN_BRIDGE_SUBMIT != 1 nothing is read or sent.
     if (!bridgeConfig(env).submitEnabled)
       return json({ ok: false, error: "bridge_submit_disabled" }, 409);
-    // Even with the gate open, submission is not built yet: drafts go through
-    // POST /manual/orders with a named actor, one verified order at a time.
-    return json({ ok: false, error: "bridge_submit_not_built" }, 501);
+    const asked = url.searchParams.get("limit");
+    return json(await submitRun(env as BridgeEnv & ManualEnv, asked ? Number(asked) : undefined));
   }
   return json({ ok: false, error: "not_found" }, 404);
+}
+
+export interface SubmitOutcome {
+  key: string;
+  document_id?: string;
+  display_status?: string;
+  invoice_no?: string | null;
+  state?: string;
+  error?: string;
+}
+
+// One unattended run: finish this bridge's own unreleased drafts first, then
+// take new READY candidates, never more than the limit in total. Each order is
+// created exactly as POST /manual/orders creates it (Ikey preflight readback
+// before any import), then released by BRIDGE_ACTOR through processManual
+// (draft refresh, issueInvoices, readback verify, PDF/XML archive).
+export async function submitRun(
+  env: BridgeEnv & ManualEnv,
+  askedLimit?: number,
+) {
+  const cfg = bridgeConfig(env);
+  if (!cfg.submitEnabled) return { ok: false, error: "bridge_submit_disabled" };
+  const limit =
+    askedLimit !== undefined && Number.isSafeInteger(askedLimit) && askedLimit >= 1
+      ? Math.min(askedLimit, cfg.submitLimit)
+      : cfg.submitLimit;
+  const outcomes: SubmitOutcome[] = [];
+
+  const pending = await env.DB.prepare(
+    `SELECT * FROM vn_einvoice_documents
+      WHERE workflow='manual' AND state='received' AND provider_invoice_status=0
+        AND provider_phase='draft' AND transfer_at IS NULL
+        AND json_extract(normalized_order_json,'$.source_evidence_ref') LIKE ?
+      ORDER BY created_at LIMIT ?`,
+  )
+    .bind(`${BRIDGE_EVIDENCE_PREFIX}%`, limit)
+    .all<ManualRow>();
+  for (const row of pending.results ?? []) {
+    const order = JSON.parse(row.normalized_order_json) as ManualOrder;
+    outcomes.push(await release(env, `${order.channel}:${order.source_order_id}`, row.id));
+  }
+
+  if (outcomes.length < limit) {
+    const report = await candidateReport(env);
+    for (const c of report.candidates) {
+      if (outcomes.length >= limit) break;
+      if (c.category !== "ready" || !c.order) continue;
+      if (NEVER_REISSUE.has(c.key)) continue; // classify already excludes it
+      try {
+        const created = await createManualOrder(env, c.order, BRIDGE_ACTOR);
+        const doc = created.body.document as ReturnType<typeof publicManual> | null;
+        if (created.status >= 300 || !doc || created.body.idempotent) {
+          outcomes.push({
+            key: c.key,
+            document_id: doc?.id,
+            error: String(created.body.error ?? (created.body.idempotent ? "existing_document" : "create_failed")),
+          });
+          continue;
+        }
+        outcomes.push(await release(env, c.key, doc.id));
+      } catch (e) {
+        outcomes.push({ key: c.key, error: e instanceof Error ? e.message.slice(0, 300) : "create_failed" });
+      }
+    }
+  }
+  return { ok: true, limit, processed: outcomes.length, outcomes };
+}
+
+async function release(
+  env: BridgeEnv & ManualEnv,
+  key: string,
+  id: string,
+): Promise<SubmitOutcome> {
+  const row = await env.DB.prepare(
+    "SELECT * FROM vn_einvoice_documents WHERE id=? AND workflow='manual'",
+  )
+    .bind(id)
+    .first<ManualRow>();
+  if (!row) return { key, document_id: id, error: "document_missing" };
+  const order = JSON.parse(row.normalized_order_json) as ManualOrder;
+  // Lock re-checked at the last step before issue, against the stored order.
+  if (NEVER_REISSUE.has(`${order.channel}:${order.source_order_id}`))
+    return { key, document_id: id, error: "never_reissue_lock" };
+  // Only a verified, unreleased provider draft is released.
+  if (row.state !== "received" || row.provider_invoice_status !== 0 || row.provider_phase !== "draft")
+    return { key, document_id: id, state: row.state, display_status: publicManual(row).display_status, error: "verified_draft_required" };
+  // Dated the day of issue (never backdated): finance rule 2026-12-02.
+  const done = await processManual(env, id, BRIDGE_ACTOR, "issue_day");
+  if (!done) return { key, document_id: id, error: "document_missing" };
+  const view = publicManual(done);
+  return {
+    key,
+    document_id: id,
+    state: done.state,
+    display_status: view.display_status,
+    invoice_no: (done.invoice_no as string | null) ?? null,
+  };
 }

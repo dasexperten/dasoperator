@@ -307,7 +307,8 @@ change does not infer those facts or claim to poll marketplace/provider portals.
 ## Marketplace bridge (2026-12-02)
 
 `workers/erp-vn-einvoice/src/marketplace-bridge.ts` turns `vn_marketplace_orders`
-rows into candidate `ManualOrder`s. It is read-only: no EasyInvoice call, no D1 write.
+rows into `ManualOrder`s and, behind the gate, issues them. The candidate report is
+read-only.
 
 - `GET /bridge/marketplace/candidates` (Bearer `ERP_RUN_SECRET`) returns counts and VND
   totals for `ready`, `held` (grouped by missing fact), `already_documented`, `not_eligible`,
@@ -315,10 +316,32 @@ rows into candidate `ManualOrder`s. It is read-only: no EasyInvoice call, no D1 
 - Eligible statuses are config (`VN_BRIDGE_ELIGIBLE_STATUSES`); Cancelled/Canceled,
   Package Returned, To Ship and Shipped are always excluded.
 - An order linked by channel + order id to any `vn_einvoice_documents` row is skipped;
-  Lazada `530124445322445` (invoice No 1) is additionally hard-locked.
-- Missing facts hold the order: `buyer_identity`, `payment_method` (secret
-  `VN_BRIDGE_FACTS_JSON`, never in git), `vat_rate_unconfirmed` (`VN_BRIDGE_VAT_RATE` plus
-  `VN_BRIDGE_VAT_EVIDENCE_REF`, set only after finance confirms), `per_item_gross_multi_item`,
-  `voucher_shipping_evidence` (`VN_BRIDGE_VOUCHER_FREE`).
-- `VN_BRIDGE_SUBMIT = "0"`: `POST /bridge/marketplace/submit` refuses. Submission from the
-  bridge is not built; drafts are created only via `POST /manual/orders` with a named actor.
+  Lazada `530124445322445` (invoice No 1) is additionally hard-locked, re-checked again
+  against the stored order right before every release.
+- Missing facts hold the order: `vat_rate_unconfirmed` (`VN_BRIDGE_VAT_RATE` plus
+  `VN_BRIDGE_VAT_EVIDENCE_REF`), `payment_method` (`VN_BRIDGE_PAYMENT_METHOD`, or a per-order
+  value in the secret `VN_BRIDGE_FACTS_JSON`), `buyer_identity`, `buyer_address_unconfirmed`,
+  `per_item_gross_multi_item`, `voucher_shipping_evidence` (`VN_BRIDGE_VOUCHER_FREE`), `unit`.
+- Buyer: a verified named buyer from `VN_BRIDGE_FACTS_JSON` (secret, personal data) wins;
+  otherwise `VN_BRIDGE_DEFAULT_BUYER` — EasyInvoice's written rule (Hung Nguyen, SoftDreams,
+  2 Dec 2026): consumer, no tax code, name `Bán cho người tiêu dùng`. EasyInvoice gave no
+  address. An empty `CusAddress` is accepted by `normalizeOrder` only for that exact
+  anonymous consumer and only when the rule carries `address_waiver_ref` (a written
+  provider source); without it the order is held as `buyer_address_unconfirmed`.
+- `POST /bridge/marketplace/submit` (Owner 2026-11-20 and 2026-12-02: unattended, no
+  release button). With `VN_BRIDGE_SUBMIT` other than `"1"` it answers 409 before any D1
+  read or network call. With `"1"` one run handles at most `VN_BRIDGE_SUBMIT_LIMIT`
+  orders (default 1, cap 20; `?limit=` can only lower it): first this bridge's own
+  unreleased drafts from an interrupted run, then new READY orders. Each order goes
+  through `createManualOrder` — the same function behind `POST /manual/orders`, which
+  reads the Ikey back from EasyInvoice before any import (an existing provider invoice is
+  held for adoption, never duplicated) — and then `processManual` with release actor
+  `bridge-auto`: draft refresh, `issueInvoices`, readback verify, PDF/XML archive.
+  Finance rules (Justina, 2026-12-02): the invoice amount is the merchandise price less
+  seller-funded discounts (Shopee vouchers and coins not deducted, shipping excluded,
+  fees not deducted), so the buyer-payment total is used only for orders evidenced
+  voucher- and shipping-free (`voucher_shipping_evidence` hold). The invoice is dated the
+  day of issue, never backdated: bridge releases use `issue_day` dating, and a release
+  that did not finish on its day is held as `issue_day_passed_before_issue`.
+  The run returns one outcome per order. The worker cron does not call it: the caller is
+  the daily `erp-order-vn` job (22:00 Vietnam) once wired to this route, or an operator.

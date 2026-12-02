@@ -443,3 +443,62 @@ async function release(
     invoice_no: (done.invoice_no as string | null) ?? null,
   };
 }
+
+// Daily unattended run (Owner 2026-11-20). erp-order-vn queues the day's alarm
+// at 22:00 Vietnam time; Tet loads vn_marketplace_orders and closes the alarm
+// "completed" (shared D1 crm_sync_state). The next scheduled tick of this
+// worker runs submitRun exactly once for that completed load. Gate first: with
+// VN_BRIDGE_SUBMIT other than "1" nothing is read or sent. A load still in
+// progress, or no completed load, means no run. submitRun keeps its limit,
+// Ikey preflight readback and the never-reissue lock.
+export const ORDER_LOAD_PREFIX = "erp-order-vn:";
+export const DAILY_MARK_PREFIX = "vn-bridge-submit:";
+
+export async function scheduledBridgeRun(env: BridgeEnv & ManualEnv) {
+  if (!bridgeConfig(env).submitEnabled) return { ran: false, reason: "gate_off" };
+  const working = await env.DB.prepare(
+    `SELECT key FROM crm_sync_state
+      WHERE key LIKE ? AND json_extract(value,'$.state')='working' LIMIT 1`,
+  )
+    .bind(`${ORDER_LOAD_PREFIX}%`)
+    .first<{ key: string }>();
+  if (working) return { ran: false, reason: "order_load_in_progress", load: working.key };
+  const load = await env.DB.prepare(
+    `SELECT key FROM crm_sync_state
+      WHERE key LIKE ? AND json_extract(value,'$.state')='completed'
+      ORDER BY key DESC LIMIT 1`,
+  )
+    .bind(`${ORDER_LOAD_PREFIX}%`)
+    .first<{ key: string }>();
+  if (!load) return { ran: false, reason: "no_completed_order_load" };
+  const mark = DAILY_MARK_PREFIX + load.key.slice(ORDER_LOAD_PREFIX.length);
+  const started = new Date().toISOString();
+  // Claim before any provider call: one run per completed load, even if two
+  // ticks overlap.
+  const claimed = await env.DB.prepare(
+    "INSERT OR IGNORE INTO crm_sync_state (key,value,updated_at) VALUES (?,?,?)",
+  )
+    .bind(mark, JSON.stringify({ state: "running", load: load.key, started_at: started }), Math.floor(Date.now() / 1000))
+    .run();
+  if (!claimed.meta.changes) return { ran: false, reason: "already_ran_for_load", load: load.key };
+  let result: Awaited<ReturnType<typeof submitRun>> | { ok: false; error: string };
+  try {
+    result = await submitRun(env);
+  } catch (e) {
+    result = { ok: false, error: e instanceof Error ? e.message.slice(0, 300) : "submit_failed" };
+  }
+  await env.DB.prepare("UPDATE crm_sync_state SET value=?, updated_at=? WHERE key=?")
+    .bind(
+      JSON.stringify({
+        state: result.ok ? "done" : "failed",
+        load: load.key,
+        started_at: started,
+        finished_at: new Date().toISOString(),
+        result,
+      }),
+      Math.floor(Date.now() / 1000),
+      mark,
+    )
+    .run();
+  return { ran: true, load: load.key, ...result };
+}

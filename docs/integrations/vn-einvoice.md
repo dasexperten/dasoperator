@@ -343,5 +343,16 @@ read-only.
   voucher- and shipping-free (`voucher_shipping_evidence` hold). The invoice is dated the
   day of issue, never backdated: bridge releases use `issue_day` dating, and a release
   that did not finish on its day is held as `issue_day_passed_before_issue`.
-  The run returns one outcome per order. The worker cron does not call it: the caller is
-  the daily `erp-order-vn` job (22:00 Vietnam) once wired to this route, or an operator.
+  The run returns one outcome per order.
+- Daily unattended run (2026-12-02): the worker's scheduled run (hourly, Mon–Fri
+  08:05–17:05 Vietnam) calls `scheduledBridgeRun` after the manual queue. Gate first
+  (`VN_BRIDGE_SUBMIT` other than `"1"`: nothing read or sent). It runs only when the
+  latest `erp-order-vn:<day>` alarm in `crm_sync_state` is `completed` (Tet has loaded
+  that day's orders) and no alarm is `working`, claims `vn-bridge-submit:<day>` with
+  `INSERT OR IGNORE` before any provider call, runs `submitRun` once (same limit, Ikey
+  preflight, never-reissue lock), and stores the outcome in that key. So a load finished
+  at 22:00 is issued on the next weekday morning tick, once per load.
+- Finance values in `wrangler.toml` (Justina, 2026-12-02): `VN_BRIDGE_VAT_RATE = "8"` with
+  evidence Nghị định 174/2025/NĐ-CP, `VN_BRIDGE_PAYMENT_METHOD = "TM/CK"`. The default
+  buyer still has no `address_waiver_ref`, so anonymous-consumer orders stay held as
+  `buyer_address_unconfirmed` until EasyInvoice answers in writing.

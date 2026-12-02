@@ -30,15 +30,17 @@ EASYINVOICE_SERIAL = ""
 # Report: GET /bridge/marketplace/candidates. Issue run: POST /bridge/marketplace/submit
 # (Owner 2026-11-20: unattended, no release button; release actor "bridge-auto").
 # OFF until the Owner approves the first live run: VN_BRIDGE_SUBMIT = "0".
+# With "1" the scheduled run below also submits once per completed daily
+# erp-order-vn load (orders loaded by Tet at 22:00 Vietnam time).
 VN_BRIDGE_SUBMIT = "0"
 # Orders issued per run (cap 20). "1" so the first live run issues exactly one.
 VN_BRIDGE_SUBMIT_LIMIT = "1"
 VN_BRIDGE_ELIGIBLE_STATUSES = '{"shopee":["Completed","Order Received","Delivered"],"lazada":["Confirmed","Delivered"]}'
-# VAT rate is finance configuration: empty until Justina confirms rate + evidence.
-VN_BRIDGE_VAT_RATE = ""
-VN_BRIDGE_VAT_EVIDENCE_REF = ""
-# EasyInvoice PaymentMethod text. Empty until Justina confirms; empty -> held.
-VN_BRIDGE_PAYMENT_METHOD = ""
+# VAT rate is finance configuration (Justina, 2026-12-02): 8 % reduced rate.
+VN_BRIDGE_VAT_RATE = "8"
+VN_BRIDGE_VAT_EVIDENCE_REF = "Nghị định 174/2025/NĐ-CP, Điều 1 khoản 2 điểm a; hiệu lực 01.07.2025–31.12.2026"
+# EasyInvoice PaymentMethod text (Justina, 2026-12-02).
+VN_BRIDGE_PAYMENT_METHOD = "TM/CK"
 # Buyer for an order without tax code or buyer data: EasyInvoice written answer
 # (Hung Nguyen, SoftDreams, Zalo "API SUPPORT FOR ARAM BADALYAN-0319132917",
 # 2 Dec 2026 20:00 Yerevan). Provider gave no address. Empty CusAddress is used

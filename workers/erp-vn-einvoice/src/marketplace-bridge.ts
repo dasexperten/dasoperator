@@ -6,6 +6,17 @@
 // through the same create/process/release path as POST /manual/orders.
 import { normalizeOrder, type ManualOrder } from "./manual-order";
 import {
+  allocateLines,
+  fromDbRow,
+  itemsMatchOrder,
+  MAX_FINANCE_ROWS,
+  sameFinance,
+  toDbRow,
+  validateFinanceRow,
+  type FinanceDbRow,
+  type FinanceRow,
+} from "./marketplace-finance";
+import {
   createManualOrder,
   processManual,
   publicManual,
@@ -165,13 +176,30 @@ export interface Candidate {
   category: Category;
   reasons: string[];
   document?: { id: string; state: string; invoice_no: string | null };
+  // Where the invoice amount comes from: the per-order finance breakdown, or
+  // the buyer payment of an order evidenced voucher- and shipping-free.
+  amount_source?: "finance" | "voucher_free";
   order?: ManualOrder;
+}
+
+export function linkedDocument(
+  docs: DocumentLink[],
+  channel: string,
+  orderId: string,
+): DocumentLink | undefined {
+  // Link: same order id, and same channel or a document without a channel.
+  return docs.find(
+    (d) =>
+      d.source_order_id === orderId &&
+      (d.channel === null || d.channel === channel),
+  );
 }
 
 export function classify(
   row: MarketplaceRow,
   docs: DocumentLink[],
   cfg: BridgeConfig,
+  finance?: FinanceRow,
 ): Candidate {
   const channel = norm(row.marketplace);
   const key = `${channel}:${row.order_id}`;
@@ -182,12 +210,7 @@ export function classify(
     status: row.status,
     total_amount: row.total_amount,
   };
-  // Link: same order id, and same channel or a document without a channel.
-  const doc = docs.find(
-    (d) =>
-      d.source_order_id === row.order_id &&
-      (d.channel === null || d.channel === channel),
-  );
+  const doc = linkedDocument(docs, channel, row.order_id);
   if (doc)
     return {
       ...base,
@@ -214,9 +237,16 @@ export function classify(
     [],
   );
   if (!items.length) missing.push("items");
-  if (!row.total_amount || row.total_amount <= 0) missing.push("total_amount");
+  // With a finance row the amount is merchandise minus seller-funded discount;
+  // the buyer payment is used only for an order evidenced voucher-free.
+  if (!finance && (!row.total_amount || row.total_amount <= 0)) missing.push("total_amount");
   if (!row.created_at) missing.push("created_at");
-  if (items.length > 1) missing.push("per_item_gross_multi_item");
+  if (finance) {
+    if (items.length && !itemsMatchOrder(finance.items, items))
+      missing.push("finance_items_mismatch");
+    else if (finance.merchandise_gross - finance.seller_discount <= 0)
+      missing.push("finance_invoice_total_zero");
+  } else if (items.length > 1) missing.push("per_item_gross_multi_item");
   else if (items.length === 1 && !cfg.voucherFree[key])
     missing.push("voucher_shipping_evidence");
   const facts = cfg.facts[key] ?? {};
@@ -231,12 +261,29 @@ export function classify(
   if (!cfg.unit) missing.push("unit");
   if (missing.length) return { ...base, category: "held", reasons: missing };
 
-  const item = items[0]!;
+  const lineOf = (sku: string | undefined, name: string | undefined, quantity: number | undefined, gross: number | null) => ({
+    sku,
+    name,
+    unit: cfg.unit,
+    quantity,
+    gross_amount: gross,
+    vat_rate: cfg.vatRate,
+    vat_evidence_ref: cfg.vatEvidenceRef,
+  });
+  const lines = finance
+    ? allocateLines(finance.items, finance.seller_discount).map((x) =>
+        lineOf(x.sku, x.name, x.quantity, x.gross_amount),
+      )
+    : [lineOf(items[0]!.sku, items[0]!.name, items[0]!.quantity, row.total_amount)];
+  const amountEvidence = finance
+    ? `finance ${finance.source_ref}; merchandise ${finance.merchandise_gross} - seller-funded ${finance.seller_discount} VND` +
+      (finance.seller_funded_evidence ? ` (${finance.seller_funded_evidence})` : "")
+    : cfg.voucherFree[key];
   const candidate = {
     source_order_id: row.order_id,
     channel,
     source_evidence_ref:
-      `${BRIDGE_EVIDENCE_PREFIX}${row.source_ref}; order ${row.order_id}; ${cfg.voucherFree[key]}` +
+      `${BRIDGE_EVIDENCE_PREFIX}${row.source_ref}; order ${row.order_id}; ${amountEvidence}` +
       (buyer === cfg.defaultBuyer ? `; buyer rule: ${cfg.defaultBuyer!.evidence_ref}` : ""),
     captured_at: new Date(row.created_at! * 1000).toISOString(),
     currency: "VND",
@@ -250,23 +297,17 @@ export function classify(
         : {}),
     },
     payment_method: paymentMethod,
-    items: [
-      {
-        sku: item.sku,
-        name: item.name,
-        unit: cfg.unit,
-        quantity: item.quantity,
-        gross_amount: row.total_amount,
-        vat_rate: cfg.vatRate,
-        vat_evidence_ref: cfg.vatEvidenceRef,
-      },
-    ],
+    items: lines,
+    // Shipping is never on the invoice (finance rule 2026-12-02).
     shipping_gross: 0,
     shipping_discount: 0,
-    total_gross: row.total_amount,
+    total_gross: finance
+      ? finance.merchandise_gross - finance.seller_discount
+      : row.total_amount,
   };
+  const amount_source = finance ? ("finance" as const) : ("voucher_free" as const);
   try {
-    return { ...base, category: "ready", reasons: [], order: normalizeOrder(candidate) };
+    return { ...base, category: "ready", reasons: [], amount_source, order: normalizeOrder(candidate) };
   } catch (e) {
     return {
       ...base,
@@ -302,24 +343,149 @@ export function summarize(candidates: Candidate[], cfg: BridgeConfig) {
   };
 }
 
+async function loadDocuments(DB: D1Database): Promise<DocumentLink[]> {
+  const docs = await DB.prepare(
+    `SELECT id, source, source_order_id, state, invoice_no,
+            COALESCE(json_extract(normalized_order_json,'$.channel'),
+                     CASE WHEN source LIKE 'manual_%' THEN substr(source, 8) END) AS channel
+       FROM vn_einvoice_documents`,
+  ).all<DocumentLink>();
+  return docs.results ?? [];
+}
+
+export async function loadFinance(DB: D1Database): Promise<Map<string, FinanceRow>> {
+  const rows = await DB.prepare(
+    "SELECT * FROM vn_marketplace_order_finance",
+  ).all<FinanceDbRow>();
+  const map = new Map<string, FinanceRow>();
+  for (const r of rows.results ?? []) {
+    try {
+      map.set(`${r.marketplace}:${r.order_id}`, fromDbRow(r));
+    } catch {
+      // An unreadable stored row is no evidence: the order stays held.
+    }
+  }
+  return map;
+}
+
 export async function candidateReport(env: BridgeEnv) {
   const cfg = bridgeConfig(env);
-  const [orders, docs] = await Promise.all([
+  const [orders, docs, finance] = await Promise.all([
     env.DB.prepare(
       `SELECT marketplace, shop_id, order_id, created_at, status, total_amount, items_json, source_ref
          FROM vn_marketplace_orders ORDER BY marketplace, created_at, order_id`,
     ).all<MarketplaceRow>(),
-    env.DB.prepare(
-      `SELECT id, source, source_order_id, state, invoice_no,
-              COALESCE(json_extract(normalized_order_json,'$.channel'),
-                       CASE WHEN source LIKE 'manual_%' THEN substr(source, 8) END) AS channel
-         FROM vn_einvoice_documents`,
-    ).all<DocumentLink>(),
+    loadDocuments(env.DB),
+    loadFinance(env.DB),
   ]);
   const candidates = (orders.results ?? []).map((r) =>
-    classify(r, docs.results ?? [], cfg),
+    classify(r, docs, cfg, finance.get(`${norm(r.marketplace)}:${r.order_id}`)),
   );
   return { ok: true, summary: summarize(candidates, cfg), candidates };
+}
+
+export interface FinanceOutcome {
+  index: number;
+  key?: string;
+  accepted: boolean;
+  status?: "inserted" | "updated" | "unchanged";
+  reason?: string;
+}
+
+// POST /bridge/marketplace/finance: one outcome per row, accepted or rejected
+// with its reason. A row whose order already has a fiscal document (or the
+// never-reissue lock) is never changed: the issued invoice stays the truth.
+export async function financeUpsert(env: BridgeEnv, body: unknown) {
+  const rows = (body as { rows?: unknown } | null)?.rows;
+  if (!Array.isArray(rows) || !rows.length) return { ok: false, error: "rows_required" };
+  if (rows.length > MAX_FINANCE_ROWS) return { ok: false, error: "too_many_rows", max: MAX_FINANCE_ROWS };
+  const docs = await loadDocuments(env.DB);
+  const now = new Date().toISOString();
+  const outcomes: FinanceOutcome[] = [];
+  for (const [index, raw] of rows.entries()) {
+    let r: FinanceRow;
+    try {
+      r = validateFinanceRow(raw);
+    } catch (e) {
+      outcomes.push({ index, accepted: false, reason: e instanceof Error ? e.message : "invalid" });
+      continue;
+    }
+    const key = `${r.marketplace}:${r.order_id}`;
+    const reject = (reason: string) => outcomes.push({ index, key, accepted: false, reason });
+    const orders = await env.DB.prepare(
+      "SELECT items_json FROM vn_marketplace_orders WHERE marketplace=? AND order_id=?",
+    )
+      .bind(r.marketplace, r.order_id)
+      .all<{ items_json: string | null }>();
+    const found = orders.results ?? [];
+    if (!found.length) { reject("order_not_found"); continue; }
+    if (found.length > 1) { reject("order_ambiguous"); continue; }
+    let orderItems: Array<{ sku?: unknown; quantity?: unknown }> = [];
+    try {
+      orderItems = JSON.parse(found[0]!.items_json ?? "[]");
+    } catch {
+      orderItems = [];
+    }
+    if (!Array.isArray(orderItems) || !orderItems.length) { reject("order_items_missing"); continue; }
+    if (!itemsMatchOrder(r.items, orderItems)) { reject("items_mismatch_order"); continue; }
+    const existing = await env.DB.prepare(
+      "SELECT * FROM vn_marketplace_order_finance WHERE marketplace=? AND order_id=?",
+    )
+      .bind(r.marketplace, r.order_id)
+      .first<FinanceDbRow>();
+    const same = existing ? sameFinance(fromDbRow(existing), r) : false;
+    const doc = linkedDocument(docs, r.marketplace, r.order_id);
+    const locked = NEVER_REISSUE.has(key);
+    if (existing && (doc || locked)) {
+      if (same) outcomes.push({ index, key, accepted: true, status: "unchanged" });
+      else reject(locked ? "never_reissue_lock" : doc!.invoice_no ? "invoice_already_issued" : `document_exists:${doc!.state}`);
+      continue;
+    }
+    const d = toDbRow(r, now);
+    await env.DB.prepare(
+      `INSERT INTO vn_marketplace_order_finance
+         (marketplace, order_id, merchandise_gross, seller_discount, platform_discount,
+          buyer_shipping, shipping_rebate, fees, payout, items_json, seller_funded_evidence,
+          source_ref, read_by, read_at, updated_at)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+       ON CONFLICT (marketplace, order_id) DO UPDATE SET
+         merchandise_gross=excluded.merchandise_gross, seller_discount=excluded.seller_discount,
+         platform_discount=excluded.platform_discount, buyer_shipping=excluded.buyer_shipping,
+         shipping_rebate=excluded.shipping_rebate, fees=excluded.fees, payout=excluded.payout,
+         items_json=excluded.items_json, seller_funded_evidence=excluded.seller_funded_evidence,
+         source_ref=excluded.source_ref, read_by=excluded.read_by, read_at=excluded.read_at,
+         updated_at=excluded.updated_at`,
+    )
+      .bind(
+        d.marketplace, d.order_id, d.merchandise_gross, d.seller_discount, d.platform_discount,
+        d.buyer_shipping, d.shipping_rebate, d.fees, d.payout, d.items_json, d.seller_funded_evidence,
+        d.source_ref, d.read_by, d.read_at, d.updated_at,
+      )
+      .run();
+    outcomes.push({ index, key, accepted: true, status: !existing ? "inserted" : same ? "unchanged" : "updated" });
+  }
+  return {
+    ok: true,
+    accepted: outcomes.filter((x) => x.accepted).length,
+    rejected: outcomes.filter((x) => !x.accepted).length,
+    outcomes,
+  };
+}
+
+async function financeRead(env: BridgeEnv, url: URL) {
+  const orderId = url.searchParams.get("order_id")?.trim();
+  const marketplace = url.searchParams.get("marketplace")?.trim().toLowerCase();
+  const rows = orderId
+    ? await env.DB.prepare(
+        `SELECT * FROM vn_marketplace_order_finance
+          WHERE order_id=? AND (? IS NULL OR marketplace=?)`,
+      )
+        .bind(orderId, marketplace || null, marketplace || null)
+        .all<FinanceDbRow>()
+    : await env.DB.prepare(
+        "SELECT * FROM vn_marketplace_order_finance ORDER BY updated_at DESC LIMIT 100",
+      ).all<FinanceDbRow>();
+  return { ok: true, rows: (rows.results ?? []).map(fromDbRow) };
 }
 
 const json = (value: unknown, status = 200) =>
@@ -337,6 +503,19 @@ export async function bridgeRoutes(
   const url = new URL(request.url);
   if (request.method === "GET" && url.pathname === "/bridge/marketplace/candidates")
     return json(await candidateReport(env));
+  if (url.pathname === "/bridge/marketplace/finance") {
+    if (request.method === "GET") return json(await financeRead(env, url));
+    if (request.method === "POST") {
+      let body: unknown;
+      try {
+        body = await request.json();
+      } catch {
+        return json({ ok: false, error: "invalid_json" }, 400);
+      }
+      const result = await financeUpsert(env, body);
+      return json(result, result.ok ? 200 : 400);
+    }
+  }
   if (request.method === "POST" && url.pathname === "/bridge/marketplace/submit") {
     // Owner gate first: with VN_BRIDGE_SUBMIT != 1 nothing is read or sent.
     if (!bridgeConfig(env).submitEnabled)

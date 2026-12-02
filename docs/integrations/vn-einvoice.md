@@ -322,6 +322,29 @@ read-only.
   `VN_BRIDGE_VAT_EVIDENCE_REF`), `payment_method` (`VN_BRIDGE_PAYMENT_METHOD`, or a per-order
   value in the secret `VN_BRIDGE_FACTS_JSON`), `buyer_identity`, `buyer_address_unconfirmed`,
   `per_item_gross_multi_item`, `voucher_shipping_evidence` (`VN_BRIDGE_VOUCHER_FREE`), `unit`.
+  The last two are lifted by a finance row (below); `finance_items_mismatch` and
+  `finance_invoice_total_zero` hold an order whose finance row does not fit it.
+- Per-order finance (migration `0170`, table `vn_marketplace_order_finance`, 2 Dec 2026):
+  `vn_marketplace_orders` holds only the buyer payment, so the daily erp-order-vn pass
+  posts each order's breakdown to `POST /bridge/marketplace/finance` (Bearer
+  `ERP_RUN_SECRET`), body `{"rows":[...]}`, at most 500 rows:
+  `marketplace` (shopee|lazada), `order_id`, integer VND ≥ 0 `merchandise_gross`,
+  `seller_discount`, `platform_discount`, `buyer_shipping`, `shipping_rebate`, `fees`,
+  optional `payout`, `items` `[{sku,name,quantity,unit_price_original}]`, optional
+  `seller_funded_evidence`, required `source_ref`, optional `read_by`, `read_at`.
+  Each row is checked: the order exists, item SKUs and quantities equal the stored
+  order's, `merchandise_gross` = Σ `unit_price_original` × `quantity`, `seller_discount`
+  ≤ `merchandise_gross`. Upsert by (marketplace, order_id); once the order has a
+  document (or is Lazada `530124445322445`) the row is never changed (`unchanged` is
+  accepted, a different value is rejected as `invoice_already_issued`). The answer
+  lists every row `accepted` (`inserted`/`updated`/`unchanged`) or rejected with a
+  reason. `GET /bridge/marketplace/finance?order_id=` reads rows back.
+  With a row the invoice is built from it (Justina, binding): line gross =
+  `unit_price_original` × `quantity` minus the line's share of `seller_discount`
+  (proportional to line gross, remainder on the last line, integer VND), shipping 0,
+  total = `merchandise_gross` − `seller_discount`. Platform vouchers, coins, shipping
+  and fees are stored for the books and never deducted. `VN_BRIDGE_VOUCHER_FREE`
+  still serves single-item orders without a row.
 - Buyer: a verified named buyer from `VN_BRIDGE_FACTS_JSON` (secret, personal data) wins;
   otherwise `VN_BRIDGE_DEFAULT_BUYER` — EasyInvoice's written rule (Hung Nguyen, SoftDreams,
   2 Dec 2026): consumer, no tax code, name `Bán cho người tiêu dùng`. EasyInvoice gave no
@@ -331,7 +354,7 @@ read-only.
 - `POST /bridge/marketplace/submit` (Owner 2026-11-20 and 2026-12-02: unattended, no
   release button). With `VN_BRIDGE_SUBMIT` other than `"1"` it answers 409 before any D1
   read or network call. With `"1"` one run handles at most `VN_BRIDGE_SUBMIT_LIMIT`
-  orders (default 1, cap 20; `?limit=` can only lower it): first this bridge's own
+  orders (default 1, cap 20, `wrangler.toml` sets 20 since 2 Dec 2026; `?limit=` can only lower it): first this bridge's own
   unreleased drafts from an interrupted run, then new READY orders. Each order goes
   through `createManualOrder` — the same function behind `POST /manual/orders`, which
   reads the Ikey back from EasyInvoice before any import (an existing provider invoice is
@@ -354,5 +377,4 @@ read-only.
   at 22:00 is issued on the next weekday morning tick, once per load.
 - Finance values in `wrangler.toml` (Justina, 2026-12-02): `VN_BRIDGE_VAT_RATE = "8"` with
   evidence Nghị định 174/2025/NĐ-CP, `VN_BRIDGE_PAYMENT_METHOD = "TM/CK"`. The default
-  buyer still has no `address_waiver_ref`, so anonymous-consumer orders stay held as
-  `buyer_address_unconfirmed` until EasyInvoice answers in writing.
+  buyer carries EasyInvoice's written `address_waiver_ref` (2 Dec 2026 21:23 Yerevan).

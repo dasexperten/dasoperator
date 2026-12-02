@@ -36,6 +36,7 @@ function d1() {
     "0095_vn_einvoice.sql",
     "0142_vn_einvoice_manual.sql",
     "0168_vn_marketplace_orders.sql",
+    "0170_vn_marketplace_order_finance.sql",
   ])
     sql.exec(migration(m));
   let writes = 0;

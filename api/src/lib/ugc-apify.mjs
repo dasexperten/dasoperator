@@ -4,6 +4,13 @@ import { isInstagramAvatarUrl } from './ugc-blogger-profile-parse.mjs';
 const CAP = 10_000; // micro USD = $0.01
 const DAY = 86_400_000;
 const STALE_START = 6 * 3_600_000;
+// Owner 2026-12-02: when Apify refuses because the account's monthly limit is spent, the ERP
+// says «лимит» on the reel instead of a silent dash. The mark lives under this key until a run starts again.
+export const APIFY_LIMIT_KEY = 'ugc-apify:limit';
+export function isApifyLimitRefusal(status, body) {
+  const error = body && typeof body === 'object' ? body.error : null;
+  return (status === 402 || status === 403) && Boolean(error) && (error.type === 'platform-feature-disabled' || /usage limit/i.test(String(error.message || '')));
+}
 const count = x => typeof x === 'number' && Number.isSafeInteger(x) && x >= 0 ? x : null;
 const handle = x => typeof x === 'string' && /^[a-z0-9_.]{1,30}$/i.test(x) ? x.toLowerCase() : null;
 export function instagramPostTarget(value) {
@@ -79,11 +86,26 @@ async function fallback(env,kind,target,cacheForMs) {
     try {
       const actor=kind==='profile'?'apify~instagram-profile-scraper':'apify~instagram-scraper';
       const input=kind==='profile'?{usernames:[target],includeAboutSection:false}:{directUrls:[target.url],resultsType:'posts',resultsLimit:1,addParentData:false};
-      const response=await request(`acts/${actor}/runs?maxTotalChargeUsd=0.01&waitForFinish=30&timeout=90`,{method:'POST',body:JSON.stringify(input)});
+      const started=await fetch(`https://api.apify.com/v2/acts/${actor}/runs?maxTotalChargeUsd=0.01&waitForFinish=30&timeout=90`,{method:'POST',body:JSON.stringify(input),headers:{Authorization:`Bearer ${env.APIFY_TOKEN}`,'Content-Type':'application/json'},redirect:'manual',signal:AbortSignal.timeout(40_000)});
+      if (!started.ok) {
+        let body=null; try { body=await started.json(); } catch { /* no body */ }
+        // A limit refusal creates no run: nothing was bought, so the post goes back as it was and the day's reservation is returned.
+        if (isApifyLimitRefusal(started.status,body)) throw Object.assign(new Error('Apify monthly limit reached'),{limit:true});
+        throw new Error('Apify request failed');
+      }
+      const response=await started.json();
       if (!/^[A-Za-z0-9]+$/.test(response.data?.id || '')) throw new Error('Missing run id');
       state={phase:'running',at:now,runId:response.data.id};
       await write(state);
-    } catch {
+      await db.prepare('DELETE FROM crm_sync_state WHERE key=?').bind(APIFY_LIMIT_KEY).run();
+    } catch (error) {
+      if (error?.limit) {
+        if (previous) await write(previous.state);
+        else await db.prepare('DELETE FROM crm_sync_state WHERE key=?').bind(key).run();
+        await db.prepare('UPDATE crm_sync_state SET value=CAST(MAX(0,CAST(value AS INTEGER)-?) AS TEXT) WHERE key=?').bind(CAP,`ugc-apify:budget:${yerevanBudgetDay(now)}`).run();
+        await db.prepare('INSERT INTO crm_sync_state(key,value,updated_at) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at').bind(APIFY_LIMIT_KEY,JSON.stringify({at:now}),Math.floor(now/1000)).run();
+        return {status:'limit_reached'};
+      }
       // POST may have reached Apify. Never create a second charged run automatically.
       await write({phase:'ambiguous',at:now});
       return {status:'unknown'};

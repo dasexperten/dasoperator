@@ -43,7 +43,7 @@ export async function fillMissingViews(env, { limit = 40, budgetMs = 4 * 60_000,
     if (now() - started >= budgetMs) break;
     let seen;
     try { seen = await read(env, { url: row.content_url, cacheForMs: DAY }); } catch { totals.unread++; await deferred(row); continue; }
-    if (seen?.status === 'budget_exhausted') { totals.budget_exhausted = true; break; }
+    if (seen?.status === 'budget_exhausted' || seen?.status === 'limit_reached') { totals.budget_exhausted = true; break; }
     if (seen?.status === 'pending') { waiting.push(row); continue; }
     if (seen?.status === 'ok') await save(row, seen); else { totals.unread++; await deferred(row); }
   }

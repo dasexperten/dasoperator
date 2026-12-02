@@ -110,7 +110,7 @@ export async function refreshBloggerProfiles(env: Env, profileId?: string, limit
           }
           if (!url) {
             const fallback = await instagramProfileFallback(env, { handle: row.normalized_handle, cacheForMs: cadence.cacheForMs });
-            if (fallback.status === 'pending' || fallback.status === 'budget_exhausted') apifyPending++;
+            if (fallback.status === 'pending' || fallback.status === 'budget_exhausted' || fallback.status === 'limit_reached') apifyPending++;
             if (fallback.status === 'ok' && isInstagramAvatarUrl(fallback.avatar)) { url = fallback.avatar; source = 'apify_profile_identity'; }
           }
           const key = await saveAvatar(env, row.id, url).catch(() => null);
@@ -133,7 +133,7 @@ export async function refreshBloggerProfiles(env: Env, profileId?: string, limit
         if (m.followers == null || m.posts == null || !isInstagramAvatarUrl(m.avatar) || m.er == null) {
           const fallback = await instagramProfileFallback(env, { handle: row.normalized_handle, cacheForMs: cadence.cacheForMs });
           // No attempt/success stamp while a paid operation needs resumption.
-          if (fallback.status === 'pending' || fallback.status === 'budget_exhausted') {
+          if (fallback.status === 'pending' || fallback.status === 'budget_exhausted' || fallback.status === 'limit_reached') {
             apifyPending++;
             // Keep independently observed primary values without hiding unfinished fallback work.
             const primaryAvatar = await saveAvatar(env, row.id, m.avatar).catch(() => null);

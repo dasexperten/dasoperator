@@ -155,7 +155,7 @@ export async function runUgcLinkHealthBatch(env: Env, requestedLimit = DEFAULT_L
       const ig = /^(https?:\/\/)?(www\.)?instagram\.com\//i.test(row.content_url);
       if (result.status === 'restricted' || result.status === 'unknown' || (result.status === 'active' && ig)) {
         const fallback = await instagramPostFallback(env, { url: row.content_url, cacheForMs: refreshCadence({activityAt:row.published_at,checkedAt:row.link_checked_at,manual:Boolean(contentId)}).cacheForMs });
-        if (fallback.status === 'pending' || fallback.status === 'budget_exhausted') {
+        if (fallback.status === 'pending' || fallback.status === 'budget_exhausted' || fallback.status === 'limit_reached') {
           result.pending = true;
           if (result.status === 'active') await saveCheck(env, result);
           results.push(result);

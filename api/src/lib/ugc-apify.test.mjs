@@ -18,6 +18,7 @@ async function fixture(fn,options={}){
    starts++;assert.equal(new URL(u).searchParams.get('maxTotalChargeUsd'),'0.01');
    const input=JSON.parse(init.body);assert.equal((input.usernames||input.directUrls).length,1);
    if(options.uncertain)throw Error('socket lost');
+   if(options.limit&&starts<=options.limit)return Response.json({error:{type:'platform-feature-disabled',message:"You've reached your monthly usage limit of $50.00"}},{status:403});
    return Response.json({data:{id:'run'+starts}});
   }
   if(u.includes('/actor-runs/')){gets++;return Response.json({data:{status:options.pending?'RUNNING':'SUCCEEDED',defaultDatasetId:'dataset',finishedAt:new Date().toISOString()}})}
@@ -80,3 +81,13 @@ test('a post reading carries what confirms a reel as ours (Owner 2026-11-18)',()
  assert.deepEqual(r.tagged,['dasexperten','katy']);assert.match(r.caption,/TERMO/);
  const bare=parseApifyPost([post],url);assert.equal(bare.caption,null);assert.equal(bare.videoUrl,null);assert.deepEqual(bare.tagged,[]);
 });
+test('a monthly-limit refusal marks the limit, returns the reservation and retries next time; a started run clears the mark',async()=>fixture(async(env,stats)=>{
+ const mark=async()=>(await env.DB.prepare("SELECT value FROM crm_sync_state WHERE key='ugc-apify:limit'").bind().first());
+ assert.equal((await instagramPostFallback(env,{url})).status,'limit_reached');
+ assert.ok(await mark());
+ assert.equal((await env.DB.prepare('SELECT value FROM crm_sync_state WHERE key=?').bind('ugc-apify:post:Example').first()),null);
+ assert.equal(Number((await env.DB.prepare('SELECT value FROM crm_sync_state WHERE key=?').bind('ugc-apify:budget:'+yerevanBudgetDay(Date.now())).first()).value),0);
+ assert.equal((await instagramPostFallback(env,{url})).status,'ok');
+ assert.equal(await mark(),null);
+ assert.equal(stats().starts,2);
+}, {limit:1}));

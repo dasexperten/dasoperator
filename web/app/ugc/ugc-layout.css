@@ -149,6 +149,8 @@ body:has(.ugc-creator-modal[open]) { overflow: hidden; }
 .ugc-pub-day { font-size: 11px; line-height: 12px; font-weight: 800; color: var(--status-success); letter-spacing: 0; font-variant-numeric: tabular-nums; }
 .ugc-pub-stats { display: flex; flex-direction: column; justify-content: center; height: 48px; min-width: 54px; }
 .ugc-pub-stats > span { display: flex; align-items: center; gap: 4px; height: 16px; font-size: 14px; line-height: 16px; font-weight: 800; color: var(--fg-1); font-variant-numeric: tabular-nums; letter-spacing: 0; }
+.ugc-pub-limit > span { color: var(--status-warning, #b45309); font-weight: 800; }
+.ugc-chip-views[data-limit] { font-size: 10px; color: var(--status-warning, #b45309); }
 .ugc-pub-stats svg { width: 15px; height: 15px; color: var(--fg-1); stroke-width: 2.5; }
 .ugc-pub-more { margin-left: 2px; color: var(--fg-2); font-size: 14px; line-height: 20px; font-weight: 700; letter-spacing: 0; }
 .ugc-table svg { flex-shrink: 0; }

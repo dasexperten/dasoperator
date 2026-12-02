@@ -468,10 +468,15 @@ export async function ugcListPayload(env: Env, query: UgcListQuery, mark: (step:
   const inactiveRead = read('inactive_count', env.DB.prepare("SELECT COUNT(DISTINCT p.creator_id) count FROM ugc_creator_platforms p JOIN ugc_creators c ON c.id=p.creator_id WHERE (p.platform='instagram' AND p.availability_status='unavailable') OR c.lifecycle_stage='refused'")
     .first<{ count: number }>());
   const totalsRead = read('totals', env.DB.prepare(UGC_TOTALS_SQL).first<Record<string, any>>());
+  // Owner 2026-12-02: Apify refused for its monthly limit — the screen says «лимит» instead of a dash.
+  const apifyLimitRead = read('apify_limit', env.DB.prepare("SELECT value FROM crm_sync_state WHERE key='ugc-apify:limit'").first<{ value: string }>().catch(() => null));
   // The screen never waits for the payment service: last stored balance at once, refreshed behind the answer.
   const balanceRead = read('payment_service_balance', import('../lib/konsol-balance').then((m) => m.konsolOwnRubStored(env, background)).catch(() => null));
   const [profiles, metricRows, sourceRows, collaborations, payoutResult, incidentMark, manualStageRows, deliveryByHandle, browserByHandle, missingButtonByHandle, platformCounts, inactiveCount, totals, konsolOwnMinor] = await Promise.all([
     profilesRead, metricRead, sourceRead, collaborationRead, payoutRead, incidentRead, manualStageRead, deliveryRead, browserRead, buttonRead, platformRead, inactiveRead, totalsRead, balanceRead]);
+  const apifyLimit = await apifyLimitRead;
+  let apifyLimitAt: string | null = null;
+  try { const at = Number(JSON.parse(String(apifyLimit?.value ?? 'null'))?.at); if (Number.isFinite(at) && at > 0) apifyLimitAt = new Date(at).toISOString(); } catch { /* no mark */ }
   mark('reads_done');
   const payoutRows: Record<string, any>[] = annotateMissingInfo(annotateOverLimit((payoutResult.results ?? []).map(row => ({ ...row, payout_hold: Boolean(row.payout_hold), has_konsol_contractor: Boolean(row.has_konsol_contractor) }))));
   const sourceIndex = sourceRecordIndex([...(sourceRows.results ?? []), ...payoutProductRecords(payoutRows)]);
@@ -677,6 +682,7 @@ export async function ugcListPayload(env: Env, query: UgcListQuery, mark: (step:
   return {
     creators: creatorList,
     inactive_count: inactiveCount?.count ?? 0,
+    apify_limit_at: apifyLimitAt,
     payout_summary: payoutSummary,
     summary: { ...(totals ?? {
       creators: 0, profiles: 0, content_items: 0, linked_content: 0,

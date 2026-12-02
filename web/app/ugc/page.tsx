@@ -184,6 +184,7 @@ type LinkSummary = {
 type UgcPayload = {
   creators: Creator[];
   inactive_count?: number;
+  apify_limit_at?: string | null;
   payout_summary?: { paid_konsol?: { today: PaidCount; yesterday: PaidCount }; konsol_own_minor?: number | null; queue_need_minor?: number };
   summary: { creators: number; profiles: number; content_items: number; active_outreach: number; published: number } & LinkSummary;
   platforms: { platform: string; creator_count: number }[];
@@ -264,6 +265,9 @@ function OriginMark({ origin }: { origin?: string | null }) {
 // «Оплатить» (Owner 2026-10-15): Admin only; the Owner confirms, then the click
 // goes to POST /api/ugc/payouts/:id/execute. Nothing pays without that click.
 type PayApi = { isAdmin: boolean; busy: ReadonlySet<string>; errors: Readonly<Record<string, string>>; pay: (payout: Payout) => void; saveAmount: (payout: Payout, creatorId: string, handle?: string | null) => void };
+// Owner 2026-12-02: when Apify refused for its monthly limit, an unread reel says «лимит», not a dash.
+const ApifyLimitContext = createContext<string | null>(null);
+const LIMIT_NOTE = 'Лимит Apify на месяц исчерпан, цифры придут после продления';
 const PayContext = createContext<PayApi>({ isAdmin: false, busy: new Set(), errors: {}, pay: () => undefined, saveAmount: () => undefined });
 
 function RegisterAmounts({ records }: { records: RegisterRecord[] }) {
@@ -855,6 +859,7 @@ function ReelFailure({ reason }: { reason: string }) {
 
 function Publication({ item, href, compact = false }: { item: ContentObservation; href: string; compact?: boolean }) {
   const { isAdmin } = useContext(PayContext);
+  const apifyLimitAt = useContext(ApifyLimitContext);
   const [jobStatus, setJobStatus] = useState(item.reel_status ?? null);
   const [jobError, setJobError] = useState<string | null>(null);
   const jobBusy = useRef(false);
@@ -898,7 +903,8 @@ function Publication({ item, href, compact = false }: { item: ContentObservation
   const net=publicationNetwork(href);
   const Glyph = net === 'instagram' ? Instagram : net === 'youtube' ? Youtube : net === 'telegram' ? Send : net === 'facebook' ? Facebook : null;
   const read = item.metrics_checked_at ? ` · ${new Date(item.metrics_checked_at).toLocaleDateString('ru-RU')}` : '';
-  const figure = (label: string, value: number | null | undefined) => `${label}: ${value == null ? 'нет данных' : value}${read}`;
+  const limited = Boolean(apifyLimitAt) && net === 'instagram' && item.views == null && item.likes == null && item.comments == null;
+  const figure = (label: string, value: number | null | undefined) => `${label}: ${value == null ? (limited ? LIMIT_NOTE : 'нет данных') : value}${read}`;
   // Owner 2026-11-03: the posting date, tiny italic under the icon — day one of Diana's 10 days of watching.
   // No stored date: an Instagram link carries its own posting time (shortcode -> media id -> ms since 2011-08-24).
   const postedAt = item.published_at ? new Date(item.published_at) : instagramPostedAt(item.content_url);
@@ -917,7 +923,7 @@ function Publication({ item, href, compact = false }: { item: ContentObservation
     const tag = net === 'instagram' ? <Instagram aria-hidden="true" /> : net === 'youtube' ? <svg viewBox="0 0 8 8" aria-hidden="true"><path fill="currentColor" d="M1.5 0.5v7l6-3.5z" /></svg> : net === 'tiktok' ? <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d={TIKTOK_PATH} /></svg> : net === 'telegram' ? <Send aria-hidden="true" /> : net === 'facebook' ? <Facebook aria-hidden="true" /> : net === 'vk' ? <span aria-hidden="true">VK</span> : <Link aria-hidden="true" />;
     return <span className="ugc-pub ugc-chip" data-state={state} data-net={net || undefined} data-reel-status={failed ? undefined : jobStatus || undefined} data-reel-failed={failed || undefined} data-reel-skipped={skipped || undefined}>
       <a href={href} target="_blank" rel="noopener noreferrer" onClick={onIconClick} onDoubleClick={(event) => { if (isAdmin) { event.preventDefault(); event.stopPropagation(); } }} onKeyDown={(event) => { if (isAdmin && event.altKey && event.key === 'Enter') { event.preventDefault(); void enqueue(); } }} className="ugc-pub-link ugc-chip-link focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2" aria-label={`${net ? platformLabel(net) : 'Ссылка'} · просмотры ${formatCount(item.views)}${reactions != null ? ` · лайки и комментарии ${formatCount(reactions)}` : ''}${item.collab_status === 'confirmed' ? ' · Collab подтверждён' : item.collab_status === 'requested' ? ' · приглашение в Collab ждёт ответа' : ''} · ${status}${jobLabel ? ` · ${jobLabel}` : ''}`} title={['UGC Selection (UGC-селекция)', jobLabel, jobError || (failed ? failureReason : item.reel_error), isAdmin ? selectionHint : null, net ? platformLabel(net) : null, figure('Просмотры', item.views), figure('Лайки', item.likes), figure('Комментарии', item.comments), er ? `ER ${er}` : null, status, item.content_url].filter(Boolean).join(' · ')}>
-        <span className="ugc-chip-views">{formatCount(item.views)}</span>
+        <span className="ugc-chip-views" data-limit={limited || undefined}>{limited ? 'лимит' : formatCount(item.views)}</span>
         <span className="ugc-chip-net">{tag}</span>
         {reactions != null ? <span className="ugc-chip-er" aria-hidden="true">{formatCount(reactions)}</span> : null}
         {item.collab_status ? <span className="ugc-chip-collab" data-collab={item.collab_status} title={item.collab_status === 'confirmed' ? 'Collab: мы соавтор публикации' : 'Collab: блогер пригласил нас, приглашение не принято'}><Handshake aria-hidden="true" /></span> : null}
@@ -929,11 +935,11 @@ function Publication({ item, href, compact = false }: { item: ContentObservation
   return <span className="ugc-pub" data-state={state} data-net={net || undefined} data-reel-status={failed ? undefined : jobStatus || undefined} data-reel-failed={failed || undefined} data-reel-skipped={skipped || undefined}>
     <span className="ugc-pub-icon"><a href={href} target="_blank" rel="noopener noreferrer" onClick={onIconClick} onDoubleClick={(event) => { if (isAdmin) { event.preventDefault(); event.stopPropagation(); } }} onKeyDown={(event) => { if (isAdmin && event.altKey && event.key === 'Enter') { event.preventDefault(); void enqueue(); } }} className="ugc-pub-link focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2" aria-label={`${net ? platformLabel(net) : 'Ссылка'} · ${MEDIA_LABEL[kind]} · ${status}${jobLabel ? ` · ${jobLabel}` : ''}`} title={['UGC Selection (UGC-селекция)', jobLabel, jobError || (failed ? failureReason : item.reel_error), isAdmin ? selectionHint : null, net ? platformLabel(net) : null, MEDIA_LABEL[kind], status, er ? `ER ${er}` : null, item.link_checked_at ? new Date(item.link_checked_at).toLocaleDateString('ru-RU') : null, item.content_url].filter(Boolean).join(' · ')}>{er ? <span className="ugc-pub-er" aria-label={`ER ${er}`}>{er}</span> : Glyph ? <Glyph aria-hidden="true" /> : net === 'tiktok' ? <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d={TIKTOK_PATH} /></svg> : net === 'vk' ? <span className="ugc-pub-letter" aria-hidden="true">VK</span> : <Link aria-hidden="true" />}</a>{posted && postedAt ? <span className="ugc-pub-date" title={`Опубликовано ${postedAt.toLocaleDateString('ru-RU')}`}>{posted}</span> : null}{watchDay >= 1 && watchDay <= 5 ? <span className="ugc-pub-day" title="День наблюдения Дианы">{watchDay}/5</span> : null}</span>
     {(failed || jobError) && state !== 'dead' ? <ReelFailure reason={failureReason} /> : null}
-    <span className="ugc-pub-stats">
+    {limited ? <span className="ugc-pub-stats ugc-pub-limit" title={LIMIT_NOTE}><span>лимит</span></span> : <span className="ugc-pub-stats">
       <span title={figure('Просмотры', item.views)}><Eye aria-hidden="true" />{formatCount(item.views)}</span>
       <span title={figure('Лайки', item.likes)}><Heart aria-hidden="true" />{formatCount(item.likes)}</span>
       <span title={figure('Комментарии', item.comments)}><MessageCircle aria-hidden="true" />{formatCount(item.comments)}</span>
-    </span>
+    </span>}
   </span>;
 }
 
@@ -1283,6 +1289,7 @@ export default function UgcPage() {
 
   return (
     <PayContext.Provider value={payApi}>
+    <ApifyLimitContext.Provider value={data.apify_limit_at ?? null}>
     <div className="ugc-page">
       <header className="ugc-heading">
         <h1>UGC</h1>
@@ -1391,6 +1398,7 @@ export default function UgcPage() {
       }} />
       {selected && <CreatorModal key={selected.id} creator={selected} onClose={() => setSelectedId(null)} onSaved={load} />}
     </div>
+    </ApifyLimitContext.Provider>
     </PayContext.Provider>
   );
 }

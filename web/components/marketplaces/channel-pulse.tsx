@@ -17,6 +17,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Loader2, BarChart3, PackageCheck, Store } from 'lucide-react';
 import { apiGet } from '@/lib/api';
 import { VietnamShopOrders } from './vn-shop-orders';
+import { ShopeeDatacenter } from './shopee-datacenter';
 
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE_URL || 'https://dasoperator-api.dasexperten.workers.dev';
 
@@ -379,7 +380,8 @@ function TikTokShopOrders() {
 
 export function ChannelTab({ channel }: { channel: 'merchant' | 'shopee' | 'tiktok' | 'lazada' }) {
   if (channel === 'tiktok') return <TikTokShopOrders />;
-  if (channel === 'shopee' || channel === 'lazada') return <VietnamShopOrders marketplace={channel} />;
+  if (channel === 'shopee') return <div className="space-y-6"><ShopeeDatacenter /><VietnamShopOrders marketplace="shopee" /></div>;
+  if (channel === 'lazada') return <VietnamShopOrders marketplace={channel} />;
   const ch = CHANNELS.find(c => c.key === channel)!;
   const f = FACTS[channel];
   const toneColor = f.tone === 'ok' ? '#3B6D11' : f.tone === 'warn' ? '#BA7517' : '#A32D2D';

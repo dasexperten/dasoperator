@@ -1,0 +1,35 @@
+-- Shopee Vietnam seller Data Center, Product Overview, one row per closed day
+-- (Vietnam time). Written by Tet's seat (tet-asean), read by the ERP Marketplaces
+-- Shopee tab. Counts are integers, rates are fractions 0..1, money is VND.
+CREATE TABLE IF NOT EXISTS shopee_datacenter_daily (
+  day TEXT PRIMARY KEY NOT NULL CHECK (day GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'),
+  product_visitors INTEGER,
+  page_views INTEGER,
+  items_visited INTEGER,
+  bounce_visitors INTEGER,
+  bounce_rate REAL,
+  search_clicks INTEGER,
+  likes INTEGER,
+  atc_visitors INTEGER,
+  atc_units INTEGER,
+  atc_rate REAL,
+  placed_orders INTEGER,
+  placed_buyers INTEGER,
+  placed_units INTEGER,
+  placed_items INTEGER,
+  placed_sales_vnd INTEGER,
+  placed_rate REAL,
+  confirmed_buyers INTEGER,
+  confirmed_units INTEGER,
+  confirmed_items INTEGER,
+  confirmed_sales_vnd INTEGER,
+  paid_orders INTEGER,
+  paid_buyers INTEGER,
+  paid_units INTEGER,
+  paid_items INTEGER,
+  paid_sales_vnd INTEGER,
+  paid_rate REAL,
+  top_products_json TEXT CHECK (top_products_json IS NULL OR (json_valid(top_products_json) AND json_type(top_products_json) = 'array')),
+  agent_slug TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);

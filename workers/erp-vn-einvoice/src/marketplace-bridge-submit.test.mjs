@@ -167,7 +167,7 @@ test("gate 0 (production default): submit makes zero network calls and zero DB r
 test("wrangler.toml ships the gate off, limit 1, finance VAT 8 + payment TM/CK, buyer rule from EasyInvoice", () => {
   const toml = readFileSync(new URL("../wrangler.toml", import.meta.url), "utf8");
   const v = (k) => new RegExp(`^${k} = (.*)$`, "m").exec(toml)?.[1];
-  assert.equal(v("VN_BRIDGE_SUBMIT"), '"0"');
+  assert.equal(v("VN_BRIDGE_SUBMIT"), '"1"');
   assert.equal(v("VN_BRIDGE_SUBMIT_LIMIT"), '"1"');
   assert.equal(v("VN_BRIDGE_VAT_RATE"), '"8"');
   assert.match(v("VN_BRIDGE_VAT_EVIDENCE_REF"), /^"Nghị định 174\/2025\/NĐ-CP, Điều 1 khoản 2 điểm a; hiệu lực 01\.07\.2025–31\.12\.2026"$/);
@@ -177,11 +177,11 @@ test("wrangler.toml ships the gate off, limit 1, finance VAT 8 + payment TM/CK, 
   assert.equal(buyer.kind, "consumer");
   assert.equal(buyer.tax_code, undefined);
   assert.equal(buyer.address, "");
-  assert.equal(buyer.address_waiver_ref, undefined); // spec not confirmed
+  assert.match(buyer.address_waiver_ref, /21:23 Yerevan/);
   assert.match(buyer.evidence_ref, /Hung Nguyen/);
 });
 
-test("with shipped config every order is held only on the unconfirmed buyer address", async () => {
+test("with shipped config the verified voucher-free order is ready (address waiver confirmed)", async () => {
   const toml = readFileSync(new URL("../wrangler.toml", import.meta.url), "utf8");
   const v = (k) => new RegExp(`^${k} = (.*)$`, "m").exec(toml)[1].slice(1, -1);
   const w = world();
@@ -192,16 +192,13 @@ test("with shipped config every order is held only on the unconfirmed buyer addr
     VN_BRIDGE_VAT_EVIDENCE_REF: v("VN_BRIDGE_VAT_EVIDENCE_REF"),
     VN_BRIDGE_PAYMENT_METHOD: v("VN_BRIDGE_PAYMENT_METHOD"),
     VN_BRIDGE_DEFAULT_BUYER: v("VN_BRIDGE_DEFAULT_BUYER"),
+    VN_BRIDGE_VOUCHER_FREE: v("VN_BRIDGE_VOUCHER_FREE"),
   };
   const report = await bridge.candidateReport(env);
   const c = report.candidates.find((x) => x.order_id === "2611028BH5GRDG");
-  assert.equal(c.category, "held");
-  assert.deepEqual(c.reasons, ["buyer_address_unconfirmed"]);
+  assert.equal(c.category, "ready", JSON.stringify(c));
   assert.equal(bridge.bridgeConfig(env).vatRate, 8);
   assert.equal(bridge.bridgeConfig(env).paymentMethod, "TM/CK");
-  const r = await (await submit(env)).json();
-  assert.equal(r.processed, 0);
-  assert.equal(w.calls.length, 0);
 });
 
 test("VAT or payment method alone missing keeps the order held, never issued", async () => {

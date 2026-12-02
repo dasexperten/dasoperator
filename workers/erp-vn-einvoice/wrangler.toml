@@ -29,10 +29,10 @@ EASYINVOICE_SERIAL = ""
 # Marketplace bridge (2026-12-02): vn_marketplace_orders -> issued e-invoice.
 # Report: GET /bridge/marketplace/candidates. Issue run: POST /bridge/marketplace/submit
 # (Owner 2026-11-20: unattended, no release button; release actor "bridge-auto").
-# OFF until the Owner approves the first live run: VN_BRIDGE_SUBMIT = "0".
+# ON by Owner approval 2 Dec 2026 ("да", Justina session); limit 1 per run.
 # With "1" the scheduled run below also submits once per completed daily
 # erp-order-vn load (orders loaded by Tet at 22:00 Vietnam time).
-VN_BRIDGE_SUBMIT = "0"
+VN_BRIDGE_SUBMIT = "1"
 # Orders issued per run (cap 20). "1" so the first live run issues exactly one.
 VN_BRIDGE_SUBMIT_LIMIT = "1"
 VN_BRIDGE_ELIGIBLE_STATUSES = '{"shopee":["Completed","Order Received","Delivered"],"lazada":["Confirmed","Delivered"]}'
@@ -43,10 +43,9 @@ VN_BRIDGE_VAT_EVIDENCE_REF = "Nghị định 174/2025/NĐ-CP, Điều 1 khoản 
 VN_BRIDGE_PAYMENT_METHOD = "TM/CK"
 # Buyer for an order without tax code or buyer data: EasyInvoice written answer
 # (Hung Nguyen, SoftDreams, Zalo "API SUPPORT FOR ARAM BADALYAN-0319132917",
-# 2 Dec 2026 20:00 Yerevan). Provider gave no address. Empty CusAddress is used
-# only once "address_waiver_ref" names a written EasyInvoice source; until then
-# these orders are held as buyer_address_unconfirmed.
-VN_BRIDGE_DEFAULT_BUYER = '{"kind":"consumer","name":"Bán cho người tiêu dùng","address":"","evidence_ref":"EasyInvoice (SoftDreams) Hung Nguyen, Zalo group API SUPPORT FOR ARAM BADALYAN-0319132917, 2 Dec 2026 20:00 Yerevan: consumer without tax code and without information"}'
+# 2 Dec 2026 20:00 Yerevan). Empty CusAddress: written EasyInvoice answer in the
+# same group, 2 Dec 2026 21:23 Yerevan (address_waiver_ref).
+VN_BRIDGE_DEFAULT_BUYER = '{"kind":"consumer","name":"Bán cho người tiêu dùng","address":"","evidence_ref":"EasyInvoice (SoftDreams) Hung Nguyen, Zalo group API SUPPORT FOR ARAM BADALYAN-0319132917, 2 Dec 2026 20:00 Yerevan: consumer without tax code and without information","address_waiver_ref":"EasyInvoice (SoftDreams) Hung Nguyen, Zalo group API SUPPORT FOR ARAM BADALYAN-0319132917, 2 Dec 2026 21:23 Yerevan: individual consumer whose address is not available - buyer address field may be left blank"}'
 # Unit used on the tax-accepted Lazada invoice No 1 (26 Oct 2026).
 VN_BRIDGE_UNIT = "Tuýp"
 # Single-item orders verified voucher- and shipping-free (gross = buyer payment).

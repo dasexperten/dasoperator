@@ -13,6 +13,7 @@ import {
 } from '@/lib/api';
 import MarketplacePulse from './marketplace-pulse';
 import AiVisibilityOverview from './ai-visibility-overview';
+import VnInvoiceButton from './vn-invoice-button';
 
 // =============================================================================
 // Helpers
@@ -257,6 +258,7 @@ export default function HomeDashboard() {
           title="Recent operations"
           subtitle={`${activeOps.length} active total`}
           link="/operations"
+          action={<VnInvoiceButton />}
         />
         <div
           className="overflow-hidden"
@@ -515,13 +517,15 @@ function SectionHeader({
   title,
   subtitle,
   link,
+  action,
 }: {
   title: string;
   subtitle: string;
   link?: string;
+  action?: ReactNode;
 }) {
   return (
-    <div className="flex items-baseline justify-between mb-4">
+    <div className="flex flex-wrap items-start justify-between gap-3 mb-4">
       <div>
         <h2
           style={{
@@ -540,20 +544,24 @@ function SectionHeader({
           {subtitle}
         </p>
       </div>
+      <div className="flex items-start gap-4 ml-auto">
+      {action}
       {link && (
         <Link
           href={link}
-          className="inline-flex items-center gap-1.5 transition-colors"
+          className="inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
           style={{
             color: 'var(--brand-rot)',
             fontSize: 'var(--fs-body-sm)',
             fontWeight: 600,
+            paddingTop: 6,
           }}
         >
           View all
           <ArrowUpRight className="h-4 w-4" />
         </Link>
       )}
+      </div>
     </div>
   );
 }

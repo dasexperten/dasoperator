@@ -442,3 +442,63 @@ test("finance row: a multi-item order with a shop voucher is issued end to end a
   assert.deepEqual(order.items.map((x) => x.gross_amount), [90000, 90000]);
   assert.ok(!w.calls.some((c) => JSON.stringify(c.body).includes("530124445322445")));
 });
+
+const submitLoad = (env, body) =>
+  bridge.bridgeRoutes(
+    new Request("https://x/bridge/marketplace/submit-load", {
+      method: "POST", headers: { authorization: "Bearer s" }, body: JSON.stringify(body),
+    }),
+    env,
+  );
+const OWNER_LOAD = "erp-order-vn:2026-12-02:owner-1764670000000";
+
+test("owner button: a completed owner load is issued now in batches of at most 3, then marked done; the hourly tick skips it", async () => {
+  const w = world();
+  w.sql.exec("CREATE TABLE IF NOT EXISTS crm_sync_state (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at INTEGER NOT NULL)");
+  const env = { ...w.env, VN_BRIDGE_SUBMIT: "1", VN_BRIDGE_SUBMIT_LIMIT: "20" };
+  const put = (state) => w.sql.prepare("INSERT OR REPLACE INTO crm_sync_state VALUES (?,?,0)").run(OWNER_LOAD, JSON.stringify({ state, source: "owner" }));
+
+  assert.equal((await submitLoad(env, { load: "erp-order-vn:bad" })).status, 422);
+  assert.equal((await submitLoad(env, { load: OWNER_LOAD })).status, 404);
+  put("working");
+  const early = await submitLoad(env, { load: OWNER_LOAD });
+  assert.equal(early.status, 409);
+  assert.equal((await early.json()).error, "load_not_completed");
+  assert.equal(w.calls.length, 0);
+
+  put("completed");
+  const first = await (await submitLoad(env, { load: OWNER_LOAD, limit: 50 })).json();
+  assert.equal(first.ok, true);
+  assert.equal(first.processed, 2); // both ready orders, cap 3 per call
+  assert.ok(first.outcomes.every((o) => o.state === "issued"));
+  assert.equal(first.done, false);
+  const last = await (await submitLoad(env, { load: OWNER_LOAD })).json();
+  assert.equal(last.done, true);
+  assert.equal(last.processed, 0);
+  assert.equal(last.outcomes.length, 2); // cumulative for the run summary
+  const mark = JSON.parse(w.sql.prepare("SELECT value FROM crm_sync_state WHERE key=?").get("vn-bridge-submit:2026-12-02:owner-1764670000000").value);
+  assert.equal(mark.state, "done");
+  assert.equal(mark.by, "owner-button");
+
+  // The hourly tick finds the same load already handled; nothing more is sent.
+  const n = w.calls.length;
+  assert.equal((await bridge.scheduledBridgeRun(env)).reason, "already_ran_for_load");
+  // Pressing again on a finished load returns its result and sends nothing.
+  assert.equal((await (await submitLoad(env, { load: OWNER_LOAD })).json()).done, true);
+  assert.equal(w.calls.length, n);
+  assert.equal(count(w.calls, "issueInvoices"), 2);
+  assert.ok(!w.calls.some((c) => JSON.stringify(c.body).includes("530124445322445")));
+});
+
+test("owner button: a load the hourly tick is issuing is not issued twice; gate 0 sends nothing", async () => {
+  const w = world();
+  w.sql.exec("CREATE TABLE IF NOT EXISTS crm_sync_state (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at INTEGER NOT NULL)");
+  w.sql.prepare("INSERT INTO crm_sync_state VALUES (?,?,0)").run(OWNER_LOAD, JSON.stringify({ state: "completed" }));
+  w.sql.prepare("INSERT INTO crm_sync_state VALUES (?,?,0)").run("vn-bridge-submit:2026-12-02:owner-1764670000000", JSON.stringify({ state: "running", load: OWNER_LOAD }));
+  const busy = await submitLoad({ ...w.env, VN_BRIDGE_SUBMIT: "1" }, { load: OWNER_LOAD });
+  assert.equal(busy.status, 409);
+  assert.equal((await busy.json()).error, "load_issuing_elsewhere");
+  const off = await submitLoad({ ...w.env, VN_BRIDGE_SUBMIT: "0" }, { load: OWNER_LOAD });
+  assert.equal(off.status, 409);
+  assert.equal(w.calls.length, 0);
+});

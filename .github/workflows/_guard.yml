@@ -183,7 +183,7 @@ jobs:
         run: node --test workers/erp-tiktok-shop/src/worker.test.mjs api/src/routes/tiktok-shop-orders.test.mjs
 
       - name: Test Vietnam EasyInvoice transport and idempotency contract
-        run: node --test workers/erp-vn-einvoice/src/*.test.mjs api/src/routes/vn-einvoice.test.mjs
+        run: node --test workers/erp-vn-einvoice/src/*.test.mjs workers/erp-order-vn/src/*.test.mjs api/src/routes/vn-einvoice.test.mjs api/src/routes/vn-marketplace-run.test.mjs api/src/lib/vn-retail-operations.test.mjs
 
   stock-source:
     runs-on: ubuntu-latest

@@ -29,3 +29,34 @@ export function validEvidence(body) {
     && Array.isArray(body.evidence) && body.evidence.length > 0
     && body.evidence.every(x => typeof x === 'string' && x.trim().length > 0);
 }
+
+// Owner button (Owner 2 Dec 2026): "Выпустить счета Вьетнам" on ERP Home queues an
+// owner run. It is an alarm like the daily one, with its own key, picked up only
+// by the Mac listener next to the signed-in Jev browser (runner.py --owner).
+export const OWNER_TAG = ':owner-';
+export const KEY_RE = /^erp-order-vn:\d{4}-\d{2}-\d{2}(:owner-\d{13})?$/;
+export function ownerKey(now = new Date()) {
+  return dayKey(now) + OWNER_TAG + now.getTime();
+}
+export function ownerSignal(now = new Date(), actor = null) {
+  return { ...signal(now), source: 'owner', requested_by: actor };
+}
+export const isOwnerKey = (key) => typeof key === 'string' && key.includes(OWNER_TAG);
+export const PORTALS = ['shopee', 'lazada'];
+// A blocked result may say why; login_required stops the run and asks the Owner
+// to sign in himself. Nobody ever logs in for him.
+export function blockedReason(body) {
+  if (!body || body.reason === undefined) return { ok: true, reason: null, portals: [] };
+  if (body.reason !== 'login_required') return { ok: false };
+  const portals = Array.isArray(body.portals) ? [...new Set(body.portals)] : [];
+  if (!portals.length || !portals.every((p) => PORTALS.includes(p))) return { ok: false };
+  return { ok: true, reason: 'login_required', portals };
+}
+export const STAGES = ['shopee', 'lazada', 'finance', 'issuing', 'tax_check'];
+// Issuance summary the Mac transport records after a completed owner run.
+export function validIssue(issue) {
+  if (!issue || typeof issue !== 'object') return false;
+  const n = (x) => Number.isSafeInteger(x) && x >= 0;
+  return n(issue.issued) && n(issue.tax_accepted) && n(issue.failed) && n(issue.held) && n(issue.ready_left)
+    && issue.tax_accepted <= issue.issued;
+}

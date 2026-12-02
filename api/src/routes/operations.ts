@@ -6,6 +6,7 @@ import { issueOperationReference } from '../lib/operation-reference';
 import { getRateToUsdNano, applyFxToAmount } from '../lib/fx-cbr';
 import { getRatesFor } from '../lib/fx-store';
 import { planDestinationChange, type ArrivalRow, type CorrectionSpec } from '../lib/warehouse-to-change';
+import { vnRetailFilter } from '../lib/vn-retail-operations.mjs';
 
 const operations = new Hono<{ Bindings: Env }>();
 operations.use('*',async(c,next)=>{
@@ -792,6 +793,9 @@ operations.get('/', async (c) => {
   if (partnerId) { sql += ` AND o.partner_id = ?`; binds.push(partnerId); }
   if (contractId) { sql += ` AND o.contract_id = ?`; binds.push(contractId); }
   if (opType) { sql += ` AND o.operation_type = ?`; binds.push(opType); }
+  // Bridge-created Shopee/Lazada retail operations stay out of the default list.
+  const vnRetail = vnRetailFilter({ partner_id: partnerId, contract_id: contractId, vn_marketplace: c.req.query('vn_marketplace') });
+  sql += vnRetail.sql; binds.push(...vnRetail.binds);
   if (status) {
     sql += ` AND o.status = ?`;
     binds.push(status);

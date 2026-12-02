@@ -6,6 +6,7 @@
 
 import { Hono } from 'hono';
 import vnEinvoiceOrders from './vn-einvoice';
+import vnMarketplaceRun from './vn-marketplace-run';
 import type { Env } from '../types';
 import { hasModuleAccess, validateSession } from '../lib/auth';
 import { computeIntegrationHealth } from '../lib/integration-health';
@@ -13,6 +14,7 @@ import { runWatchdog } from '../lib/watchdog';
 
 const route = new Hono<{ Bindings: Env }>();
 route.route('/vn-einvoice/orders', vnEinvoiceOrders);
+route.route('/vn-einvoice/marketplace-run', vnMarketplaceRun);
 
 for (const path of ['/tiktok-shop/orders', '/vn-marketplaces/:marketplace/orders']) {
   route.use(path, async (c, next) => {

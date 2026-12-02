@@ -10,6 +10,13 @@ binding = "DB"
 database_name = "das_erp_dev"
 database_id = "0653d156-5069-4c46-a496-fad982d0d1df"
 
+# Gmail dasexperten@gmail.com through the existing bridge (read only: find, get_thread):
+# Shopee/Lazada new-order notifications light the ERP Home button (Owner 2 Dec 2026).
+[[services]]
+binding = "EMAILER"
+service = "emailer-bridge"
+
 [triggers]
-# Daily at 22:00 Vietnam time (19:00 Yerevan). Alarm only.
-crons = ["0 15 * * *"]
+# Daily at 22:00 Vietnam time (19:00 Yerevan): alarm only.
+# Hourly at :23: read the marketplace new-order letters (no alarm, no invoice).
+crons = ["0 15 * * *", "23 * * * *"]

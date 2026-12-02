@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const dir = mkdtempSync(join(tmpdir(), "vn-bridge-submit-"));
-for (const name of ["marketplace-bridge", "manual-order"]) {
+for (const name of ["marketplace-bridge", "manual-order", "manual-workflow"]) {
   const out = await build({
     entryPoints: [new URL(`./${name}.ts`, import.meta.url).pathname],
     bundle: true,
@@ -20,6 +20,8 @@ for (const name of ["marketplace-bridge", "manual-order"]) {
 }
 const bridge = await import(join(dir, "marketplace-bridge.mjs"));
 const model = await import(join(dir, "manual-order.mjs"));
+const workflow = await import(join(dir, "manual-workflow.mjs"));
+const vnToday = () => new Date(Date.now() + 7 * 3600_000).toISOString().slice(0, 10);
 const originalFetch = globalThis.fetch;
 test.after(() => {
   globalThis.fetch = originalFetch;
@@ -51,7 +53,7 @@ const filled = {
   }),
 };
 
-function world({ existingProviderIkeys = [] } = {}) {
+function world({ existingProviderIkeys = [], rejectReleasePayload = false } = {}) {
   const sql = new DatabaseSync(":memory:");
   for (const m of [
     "0095_vn_einvoice.sql",
@@ -111,6 +113,7 @@ function world({ existingProviderIkeys = [] } = {}) {
     if (endpoint === "importInvoice") {
       const x = body.XmlData, ikey = tag(x, "Ikey");
       const prev = provider.get(ikey);
+      if (prev && rejectReleasePayload) return Response.json({ Status: 3, ErrorCode: "X" });
       provider.set(ikey, {
         Ikey: ikey, Pattern: body.Pattern, Serial: body.Serial,
         InvoiceStatus: prev?.InvoiceStatus ?? 0, No: prev?.No ?? "0",
@@ -231,8 +234,15 @@ test("limit 1: one run issues exactly one order end to end as bridge-auto; next 
   assert.equal(order.buyer.address, "");
   assert.equal(order.payment_method, "TEST-PAYMENT");
   assert.match(order.source_evidence_ref, /^marketplace-bridge; .*buyer rule: EasyInvoice Hung Nguyen/);
-  const audit = w.sql.prepare("SELECT detail FROM vn_einvoice_attempts WHERE outcome='explicit_release_requested'").get();
-  assert.equal(JSON.parse(audit.detail).requested_by, "bridge-auto");
+  const audit = JSON.parse(
+    w.sql.prepare("SELECT detail FROM vn_einvoice_attempts WHERE outcome='explicit_release_requested'").get().detail,
+  );
+  assert.equal(audit.requested_by, "bridge-auto");
+  // Dated the day of issue, not the 2025 order date: never backdated.
+  assert.equal(audit.date_source, "issue_day");
+  assert.equal(audit.invoice_date, vnToday());
+  const issuedInv = w.provider.get("swh-shopee-2611028BH5GRDG");
+  assert.equal(issuedInv.ArisingDate, model.vietnamDate(vnToday()));
 
   const second = await (await submit(env)).json();
   assert.equal(second.processed, 1);
@@ -304,4 +314,22 @@ test("empty buyer address is accepted only for the provider's anonymous consumer
   const named = model.normalizeOrder({ ...base, buyer: { ...anon, address: "HCMC" } });
   assert.equal(named.buyer.address, "HCMC");
   assert.equal(named.buyer.address_waiver_ref, undefined);
+});
+
+test("an issue-day release that slips past its day is held, never issued with the old date", async () => {
+  const w = world({ rejectReleasePayload: true });
+  const env = { ...w.env, VN_BRIDGE_SUBMIT: "1" };
+  const realNow = Date.now;
+  Date.now = () => realNow() - 86400_000; // the run happens "yesterday"
+  try {
+    const r = await bridge.submitRun(env, 1);
+    assert.equal(r.outcomes[0].state, "verify_pending");
+  } finally {
+    Date.now = realNow;
+  }
+  const row = w.sql.prepare("SELECT id FROM vn_einvoice_documents").get();
+  const done = await workflow.processManual(env, row.id);
+  assert.equal(done.state, "manual_review");
+  assert.equal(done.provider_message, "issue_day_passed_before_issue");
+  assert.equal(count(w.calls, "issueInvoices"), 0);
 });

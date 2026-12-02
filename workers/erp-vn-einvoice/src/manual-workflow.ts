@@ -338,7 +338,9 @@ type ReleaseRequest = {
   requested_by: string;
   requested_at: string;
   invoice_date: string;
-  date_source: "EasyInvoice.ArisingDate";
+  // issue_day: the invoice is dated the day it is issued, never backdated
+  // (marketplace bridge, finance rule 2026-12-02).
+  date_source: "EasyInvoice.ArisingDate" | "issue_day";
   provider_ikey: string;
   provider_readback_r2_key: string;
   source_request_r2_key: string;
@@ -351,11 +353,15 @@ function dateFromProvider(value: unknown): string {
   if (!match) throw new Error("provider_invoice_date_invalid");
   return validTransferDate(`${match[3]}-${match[2]}-${match[1]}`);
 }
+export type ReleaseDating = "provider_draft" | "issue_day";
+export const vietnamToday = () =>
+  new Date(Date.now() + 7 * 3600_000).toISOString().slice(0, 10);
 async function releaseIntent(
   env: ManualEnv,
   row: ManualRow,
   invoice: Record<string, any>,
   actor?: string,
+  dating: ReleaseDating = "provider_draft",
 ): Promise<ReleaseRequest | null> {
   const object = await env.DOCS.get(row.request_r2_key);
   const source = object ? JSON.parse(await object.text()) : null;
@@ -363,7 +369,7 @@ async function releaseIntent(
     const saved = source.release_request as ReleaseRequest;
     if (
       saved.provider_ikey !== row.ikey ||
-      saved.date_source !== "EasyInvoice.ArisingDate" ||
+      !["EasyInvoice.ArisingDate", "issue_day"].includes(saved.date_source) ||
       !saved.requested_by ||
       !saved.requested_at
     )
@@ -377,8 +383,11 @@ async function releaseIntent(
   const intent: ReleaseRequest = {
     requested_by: actor,
     requested_at: new Date().toISOString(),
-    invoice_date: dateFromProvider(invoice.ArisingDate),
-    date_source: "EasyInvoice.ArisingDate",
+    invoice_date:
+      dating === "issue_day"
+        ? validTransferDate(vietnamToday())
+        : dateFromProvider(invoice.ArisingDate),
+    date_source: dating === "issue_day" ? "issue_day" : "EasyInvoice.ArisingDate",
     provider_ikey: row.ikey,
     provider_readback_r2_key: latest?.response_r2_key ?? "",
     source_request_r2_key: row.request_r2_key,
@@ -409,6 +418,7 @@ export async function processManual(
   env: ManualEnv,
   id: string,
   releaseActor?: string,
+  releaseDating: ReleaseDating = "provider_draft",
 ): Promise<ManualRow | null> {
   const lease = crypto.randomUUID();
   const locked = await env.DB.prepare(
@@ -485,7 +495,22 @@ export async function processManual(
         await miss(env, row, "issue_result_not_yet_visible");
         return read(env, id);
       }
-      const release = await releaseIntent(env, row, inv, releaseActor);
+      const release = await releaseIntent(
+        env,
+        row,
+        inv,
+        releaseActor,
+        releaseDating,
+      );
+      // An issue-day release that did not finish on its day is never issued
+      // with the old date: it waits for a person.
+      if (
+        release?.date_source === "issue_day" &&
+        release.invoice_date !== vietnamToday()
+      ) {
+        await hold(env, row, "issue_day_passed_before_issue");
+        return read(env, id);
+      }
       if (!row.transfer_at && !release) {
         await files(env, row, cfg, true);
         await update(env, id, {

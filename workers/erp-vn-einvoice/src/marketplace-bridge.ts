@@ -431,7 +431,8 @@ async function release(
   // Only a verified, unreleased provider draft is released.
   if (row.state !== "received" || row.provider_invoice_status !== 0 || row.provider_phase !== "draft")
     return { key, document_id: id, state: row.state, display_status: publicManual(row).display_status, error: "verified_draft_required" };
-  const done = await processManual(env, id, BRIDGE_ACTOR);
+  // Dated the day of issue (never backdated): finance rule 2026-12-02.
+  const done = await processManual(env, id, BRIDGE_ACTOR, "issue_day");
   if (!done) return { key, document_id: id, error: "document_missing" };
   const view = publicManual(done);
   return {

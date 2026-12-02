@@ -337,5 +337,11 @@ read-only.
   reads the Ikey back from EasyInvoice before any import (an existing provider invoice is
   held for adoption, never duplicated) — and then `processManual` with release actor
   `bridge-auto`: draft refresh, `issueInvoices`, readback verify, PDF/XML archive.
+  Finance rules (Justina, 2026-12-02): the invoice amount is the merchandise price less
+  seller-funded discounts (Shopee vouchers and coins not deducted, shipping excluded,
+  fees not deducted), so the buyer-payment total is used only for orders evidenced
+  voucher- and shipping-free (`voucher_shipping_evidence` hold). The invoice is dated the
+  day of issue, never backdated: bridge releases use `issue_day` dating, and a release
+  that did not finish on its day is held as `issue_day_passed_before_issue`.
   The run returns one outcome per order. The worker cron does not call it: the caller is
   the daily `erp-order-vn` job (22:00 Vietnam) once wired to this route, or an operator.

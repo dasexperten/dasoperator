@@ -66,6 +66,8 @@ export function isAllowedHumanFrom(from: string): boolean {
 export const OWNER_GMAIL = 'dasexperten@gmail.com';
 /** Ящик, чья переписка всегда идёт Владельцу скрытой копией (Owner 2026-09-17). */
 export const OWNER_BCC_FROM = 'support@dasexperten.com';
+/** Ящики, чья переписка тоже идёт Владельцу скрытой копией: pro@ — письма врачам dentist-scout (03.12.2026, §6.0d). */
+export const OWNER_BCC_FROMS = new Set([OWNER_BCC_FROM, 'pro@dasexperten.ru']);
 
 /** Strip personal Gmail from to/cc/bcc for brand sends (Owner 2026-07-21). */
 export function stripPersonalGmail(list: string[] | undefined): string[] | undefined {
@@ -203,7 +205,7 @@ export async function sendHumanResend(env: Env, params: HumanSendParams): Promis
   // Всё, что уходит с ящика заботы, получает его Gmail скрытой копией — это
   // автоматическое исключение. Явно запрошенная скрытая копия Владельцу также
   // сохраняется по §6.0d; To/CC по-прежнему не раскрывают его адрес.
-  const bccList = fromAddr === OWNER_BCC_FROM || asList(params.bcc).some((a) => extractEmailAddr(a) === OWNER_GMAIL)
+  const bccList = OWNER_BCC_FROMS.has(fromAddr) || asList(params.bcc).some((a) => extractEmailAddr(a) === OWNER_GMAIL)
     ? [...(stripPersonalGmail(asList(params.bcc)) || []), OWNER_GMAIL]
     : stripPersonalGmail(asList(params.bcc));
 

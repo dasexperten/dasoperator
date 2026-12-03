@@ -32,3 +32,11 @@ test('registered retail sender is allowed and restored Reply-all keeps historica
   assert.deepEqual(payload.cc,['dasexperten@gmail.com','colleague@example.com']);
  }finally{globalThis.fetch=before;}
 });
+test('dentist-scout pro@ sends and the Owner gets a hidden copy',async()=>{
+ assert.equal(isAllowedHumanFrom('Diana Helios <pro@dasexperten.ru>'),true);
+ const before=globalThis.fetch;let payload;
+ globalThis.fetch=async(url,options)=>{payload=JSON.parse(options.body);return new Response(JSON.stringify({id:'fixture'}),{status:200});};
+ try{await sendHumanResend({RESEND_API_KEY:'fixture',ARCHIVE:{get:async()=>null,put:async()=>{},delete:async()=>{}}},{from:'pro@dasexperten.ru',to:['doctor@example.com'],subject:'Das Experten',text:'Здравствуйте'});}
+ finally{globalThis.fetch=before;}
+ assert.ok(payload,'letter was sent');assert.ok((payload.bcc||[]).includes('dasexperten@gmail.com'));assert.ok(!(payload.to||[]).includes('dasexperten@gmail.com'));
+});

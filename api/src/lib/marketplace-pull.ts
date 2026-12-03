@@ -419,6 +419,17 @@ async function tickOzonRealization(env: Env, task: any): Promise<{ taskId: strin
   const rows = data?.result?.rows || [];
   console.log(`[mp-pull:ozon-realization] fetched ${rows.length} rows for ${task.id}`);
 
+  // Owner 2026-12-03: an empty realization report never overwrites the month.
+  // The build step replaces an existing OZN-...-MONTHLY operation in place, so a
+  // 200 with no rows would wipe entered lines and write 0 RUB. Stop the task as
+  // an error and fail the run loudly; a person reconciles with the Ozon cabinet.
+  if (rows.length === 0) {
+    await env.DB.prepare(
+      'UPDATE marketplace_pull_tasks SET status=?, last_error=? WHERE id=?'
+    ).bind('error', 'empty_realization_report: Ozon returned 0 rows, nothing written', task.id).run();
+    throw new Error(`Ozon realization ${task.period_to}: empty report, nothing written (${task.id})`);
+  }
+
   // Save to staging in batches of 100 to stay within CPU budget
   if (rows.length > 0) {
     const stmts: any[] = [];
@@ -538,6 +549,14 @@ async function buildOzonRealization(env: Env, task: any): Promise<{ taskId: stri
 
   if (skippedSku > 0) {
     console.log(`[mp-pull:build-ozon] ${task.id} skipped ${skippedSku} SKU not in catalog`);
+  }
+
+  // Owner 2026-12-03: never build an empty month over an existing one.
+  if (lines.length === 0) {
+    await env.DB.prepare(
+      'UPDATE marketplace_pull_tasks SET status=?, last_error=? WHERE id=?'
+    ).bind('error', 'empty_realization_build: no catalog lines, nothing written', task.id).run();
+    throw new Error(`Ozon realization ${task.period_to}: no lines to build, nothing written (${task.id})`);
   }
 
   // Build operation reference and id

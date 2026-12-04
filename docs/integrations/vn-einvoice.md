@@ -66,6 +66,14 @@ Fields:
   outcome of a previous provider call. This is a technical contract check;
   the actual source-status mapping and legal issuance time require confirmation.
 - `original_ikey` is required for adjustment, replacement, and cancellation.
+- `reason_code` is required for adjustment and replacement (unless the XML
+  already carries `<AdjustReplaceReasonCode>`): a code from EasyInvoice v8
+  appendix VII.13 (Circular 91, art. 10), `1`–`14`. Ours: `4` commercial
+  discount, `5` returned goods, `13` correcting an invoice issued with an
+  error. The connector writes it into the XML after `<Ikey>`; a missing code is
+  refused with `400 reason_code_required`, an unknown code or one that disagrees
+  with the XML with `422`. Nothing is stored or sent without it. SoftDreams
+  asked for this field on 2026-09-29.
 - `pattern` and `serial` may override the configured values only when the
   provider has assigned an order-specific value.
 

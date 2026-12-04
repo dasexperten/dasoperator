@@ -37,6 +37,41 @@ export interface SubmitInput {
   serial: string;
 }
 
+// Reason codes for adjustment/replacement invoices: EasyInvoice v8 appendix
+// VII.13 ("Danh mục mã lý do điều chỉnh/thay thế hoá đơn", Circular 91 art. 10).
+// The ones a retail seller uses: 4 commercial discount, 5 returned goods,
+// 13 correcting an invoice issued with an error.
+export const ADJUST_REPLACE_REASON_CODES: ReadonlySet<string> = new Set(
+  Array.from({ length: 14 }, (_, i) => String(i + 1)),
+);
+
+const REASON_TAG = /<AdjustReplaceReasonCode\s*>\s*([^<]*?)\s*<\/AdjustReplaceReasonCode\s*>/gi;
+
+export function xmlReasonCodes(xml: string): string[] {
+  return Array.from(xml.matchAll(REASON_TAG), (m) => m[1].trim());
+}
+
+// Puts the reason code into adjustment/replacement XML when the event carries
+// it separately. A code already in the XML must agree with the event's code.
+export function withReasonCode(xml: string, code: unknown): string {
+  const given = code === undefined || code === null ? '' : String(code).trim();
+  if (!given) return xml;
+  if (!ADJUST_REPLACE_REASON_CODES.has(given)) throw new Error('reason_code_invalid');
+  const present = xmlReasonCodes(xml);
+  if (present.length) {
+    if (present.some((value) => value !== given)) throw new Error('reason_code_mismatch');
+    return xml;
+  }
+  if (!/<\/Ikey>/i.test(xml)) throw new Error('xml_ikey_required');
+  return xml.replace(/<\/Ikey>/gi, `</Ikey><AdjustReplaceReasonCode>${given}</AdjustReplaceReasonCode>`);
+}
+
+function assertReasonCode(xml: string): void {
+  const present = xmlReasonCodes(xml);
+  if (!present.length) throw new Error('reason_code_required');
+  if (present.some((value) => !ADJUST_REPLACE_REASON_CODES.has(value))) throw new Error('reason_code_invalid');
+}
+
 const ENDPOINTS: Record<InvoiceAction | 'status' | 'download', string> = {
   issue: 'api/publish/importAndIssueInvoice',
   adjust: 'api/business/adjustInvoice',
@@ -100,6 +135,7 @@ export function submitBody(input: SubmitInput): Record<string, unknown> {
     return { XmlData: input.xmlData, Pattern: input.pattern, Serial: input.serial };
   }
   if (!input.originalIkey) throw new Error('original_ikey_required');
+  assertReasonCode(input.xmlData);
   return {
     Ikey: input.originalIkey,
     XmlData: input.xmlData,

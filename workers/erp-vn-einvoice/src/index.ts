@@ -24,6 +24,7 @@ import {
   type EasyInvoiceConfig,
   type InvoiceAction,
   type ProviderEnvelope,
+  withReasonCode,
 } from './easyinvoice';
 
 interface Env extends BaseEnv {
@@ -49,6 +50,7 @@ interface IngestEvent {
   ikey?: unknown;
   original_ikey?: unknown;
   xml_data?: unknown;
+  reason_code?: unknown;
   pattern?: unknown;
   serial?: unknown;
   completed_at?: unknown;
@@ -582,8 +584,15 @@ async function ingest(request: Request, env: Env): Promise<Response> {
   if (completion) return json({ ok: false, error: completion }, 422);
   const ikey = safeString(body.ikey, 120) || defaultIkey(orderId, invoiceAction, eventId);
   const originalIkey = safeString(body.original_ikey, 120) || null;
-  const xmlData = safeString(body.xml_data, 2_000_000) || null;
+  let xmlData = safeString(body.xml_data, 2_000_000) || null;
   if (invoiceAction !== 'cancel' && !xmlData) return json({ ok: false, error: 'xml_data_required' }, 400);
+  if (xmlData && (invoiceAction === 'adjust' || invoiceAction === 'replace')) {
+    try {
+      xmlData = withReasonCode(xmlData, body.reason_code);
+    } catch (error) {
+      return json({ ok: false, error: error instanceof Error ? error.message : String(error) }, 422);
+    }
+  }
   if (invoiceAction !== 'issue' && !originalIkey) return json({ ok: false, error: 'original_ikey_required' }, 400);
   try {
     submitBody({
@@ -601,7 +610,7 @@ async function ingest(request: Request, env: Env): Promise<Response> {
   const now = Math.floor(Date.now() / 1000);
   const id = crypto.randomUUID();
   const requestKey = `vn-einvoice/${safeKey(orderId)}/${id}/source-event.json`;
-  await archiveJson(env, requestKey, { ...body, ikey, source: 'swifthub', received_at: new Date().toISOString() });
+  await archiveJson(env, requestKey, { ...body, ...(xmlData ? { xml_data: xmlData } : {}), ikey, source: 'swifthub', received_at: new Date().toISOString() });
   const ready = readiness(env);
   const state = ready.ready ? 'received' : 'blocked_config';
   try {

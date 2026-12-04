@@ -19,6 +19,12 @@ on:
       # The API imports durable execution ownership from this shared source.
       - 'workers/_shared/run-journal.ts'
       - 'workers/_promozon/**'
+      # Worker sources the API bundles too: a change there must redeploy the API
+      # (4 Dec 2026: the Vietnam button rule in erp-order-vn shipped to the
+      # timer worker but not to the API that renders it).
+      - 'workers/_marketplace/**'
+      - 'workers/erp-order-vn/src/**'
+      - 'workers/erp-vn-einvoice/src/**'
       - 'scripts/erp-clock/schedules.json'
       - 'scripts/erp-retired.json'
       - '.github/workflows/deploy-worker.yml'

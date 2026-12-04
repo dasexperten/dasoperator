@@ -314,6 +314,14 @@ change does not infer those facts or claim to poll marketplace/provider portals.
 
 ## Marketplace bridge (2026-12-02)
 
+Return after invoice (2026-12-04): an order whose invoice is issued and whose
+marketplace status later reads returned, refunded or cancelled is flagged
+`correction_needed` (reason `returned_after_invoice`) in the candidate report and
+counted in `summary.returned_after_invoice`. ERP Home lights the Vietnam button
+with "Возврат после счёта". Nothing is sent by itself: finance confirms each
+adjustment or replacement (reason code 5 or 13). An adjust/replace/cancel
+document for the same order clears the flag.
+
 `workers/erp-vn-einvoice/src/marketplace-bridge.ts` turns `vn_marketplace_orders`
 rows into `ManualOrder`s and, behind the gate, issues them. The candidate report is
 read-only.

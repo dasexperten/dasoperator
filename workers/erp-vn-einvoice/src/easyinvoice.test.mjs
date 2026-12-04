@@ -103,3 +103,30 @@ test('status replies from the demo tenant: -1 is missing, signed resend verifies
   assert.equal(client.isRetryLater({ Status: 4, ErrorCode: 164 }), true);
   assert.equal(client.isRetryLater({ Status: 4, ErrorCode: 165 }), false);
 });
+
+test('adjustment and replacement require an appendix VII.13 reason code', () => {
+  const base = { ikey: 'adj-1', originalIkey: 'orig-1', pattern: '1C26MAA', serial: '' };
+  const plain = '<Invoices><Inv><Invoice><Ikey>adj-1</Ikey></Invoice></Inv></Invoices>';
+  for (const action of ['adjust', 'replace']) {
+    assert.throws(() => client.submitBody({ ...base, action, xmlData: plain }), /reason_code_required/);
+    const bad = plain.replace('</Ikey>', '</Ikey><AdjustReplaceReasonCode>99</AdjustReplaceReasonCode>');
+    assert.throws(() => client.submitBody({ ...base, action, xmlData: bad }), /reason_code_invalid/);
+    const good = client.withReasonCode(plain, 5);
+    assert.match(good, /<Ikey>adj-1<\/Ikey><AdjustReplaceReasonCode>5<\/AdjustReplaceReasonCode>/);
+    assert.equal(client.submitBody({ ...base, action, xmlData: good }).XmlData, good);
+  }
+  // Issue and cancel are untouched.
+  assert.ok(client.submitBody({ ...base, action: 'issue', ikey: 'adj-1', xmlData: plain }).XmlData);
+  assert.equal(client.submitBody({ ...base, action: 'cancel', xmlData: null }).Ikey, 'orig-1');
+});
+
+test('event reason code is validated and must agree with the XML', () => {
+  const xml = '<Invoices><Inv><Invoice><Ikey>k</Ikey></Invoice></Inv></Invoices>';
+  assert.equal(client.withReasonCode(xml, undefined), xml);
+  assert.throws(() => client.withReasonCode(xml, '0'), /reason_code_invalid/);
+  assert.throws(() => client.withReasonCode(xml, 'returned'), /reason_code_invalid/);
+  const withCode = client.withReasonCode(xml, '13');
+  assert.equal(client.withReasonCode(withCode, '13'), withCode);
+  assert.throws(() => client.withReasonCode(withCode, '5'), /reason_code_mismatch/);
+  assert.deepEqual(client.xmlReasonCodes(withCode), ['13']);
+});

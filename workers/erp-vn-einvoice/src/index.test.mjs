@@ -88,8 +88,19 @@ test('existing fiscal event replays without changing its outcome', async () => {
 });
 for (const action of ['adjust', 'replace', 'cancel']) test(`${action} retains its separate contract`, async () => {
   const f = fixture(); const result = await ingest(f, { ...valid, action,
-    ikey: 'swh-42', original_ikey: 'original', completed_at: undefined });
+    ikey: 'swh-42', original_ikey: 'original', completed_at: undefined,
+    ...(action === 'cancel' ? {} : { reason_code: 5 }) });
   assert.equal(result.status, 202); assert.equal(f.writes.length, 1);
+  if (action !== 'cancel') assert.match(JSON.stringify(f.archived), /AdjustReplaceReasonCode>5</);
+});
+for (const action of ['adjust', 'replace']) test(`${action} without a valid reason code is refused before anything is stored`, async () => {
+  for (const reason_code of [undefined, 99]) {
+    const f = fixture(); const result = await ingest(f, { ...valid, action,
+      ikey: 'swh-42', original_ikey: 'original', completed_at: undefined, reason_code });
+    assert.equal(result.status, reason_code === undefined ? 400 : 422);
+    assert.match(result.body.error, /reason_code_(required|invalid)/);
+    assert.equal(f.writes.length, 0); assert.equal(f.archived.length, 0);
+  }
 });
 for (const state of ['received', 'blocked_config']) test(`legacy ${state} issue is held before any provider preflight`, async () => {
   const f = fixture({ enabled: true, payload: { ...valid, completed_at: undefined },

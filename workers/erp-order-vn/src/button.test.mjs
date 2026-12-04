@@ -91,3 +91,13 @@ test('a run that stopped reporting for 6 hours no longer shows as in progress', 
 test('Russian plural forms', () => {
   assert.deepEqual([1, 2, 5, 11, 21, 22, 25].map((n) => plural(n, 'a', 'b', 'c')), ['a', 'b', 'c', 'c', 'a', 'b', 'c']);
 });
+
+test('a return after the invoice lights the button as a problem, first in the list', () => {
+  const summary = { ...empty, ready: { count: 1 }, returned_after_invoice: { count: 2, total_vnd: 198000, orders: [] } };
+  const s = buttonState({ summary, candidates: done, lastLoadAt: ago(1), now });
+  assert.equal(s.lit, true);
+  assert.equal(s.phase, 'problem');
+  assert.equal(s.reasons[0], 'Возврат после счёта: 2 счёта нужно исправить');
+  const one = buttonState({ summary: { ...empty, returned_after_invoice: { count: 1 } }, candidates: done, lastLoadAt: ago(1), now });
+  assert.equal(one.status, 'Возврат после счёта: 1 счёт нужно исправить');
+});

@@ -116,6 +116,11 @@ export function buttonState({ summary = null, candidates = [], lastLoadAt = null
   const held = summary?.held?.count ?? 0;
   if (ready) reasons.push(`${orders(ready)} ${plural(ready, 'готов', 'готовы', 'готовы')} к выставлению`);
   if (held) reasons.push(`${orders(held)} ${plural(held, 'ждёт', 'ждут', 'ждут')} разбивку суммы`);
+  // A returned or cancelled order whose invoice is already issued: the
+  // invoice must be corrected (finance confirms each one). Shown first.
+  const returned = summary?.returned_after_invoice?.count ?? 0;
+  if (returned)
+    reasons.unshift(`Возврат после счёта: ${invoices(returned)} нужно исправить`);
   const loadAge = lastLoadAt ? since(lastLoadAt) : Infinity;
   const open = openOrders(candidates);
   if (open && loadAge > OPEN_RECHECK_MS)
@@ -126,7 +131,8 @@ export function buttonState({ summary = null, candidates = [], lastLoadAt = null
   if (stuck) reasons.push('Прошлый запуск не закончился — нажмите ещё раз');
   const problem = stuck || run?.state === 'blocked'
     || (run?.state === 'completed' && !run.issue)
-    || (run?.issue?.failed ?? 0) > 0;
+    || (run?.issue?.failed ?? 0) > 0
+    || returned > 0;
   if (reasons.length)
     return { lit: true, busy: false, phase: problem ? 'problem' : 'idle', label: 'Выпустить счета Вьетнам',
       status: reasons.join(' · '), reasons, last };

@@ -62,6 +62,29 @@ export interface DocumentLink {
   channel: string | null;
   state: string;
   invoice_no: string | null;
+  action?: string | null;
+}
+
+// A marketplace status after which an issued invoice no longer matches the
+// sale: the goods came back or the order was undone. The invoice then needs an
+// adjustment or replacement (reason code 5 returned goods / 13 issued in
+// error); nothing is sent by itself, the finance seat confirms each one.
+export const RETURN_AFTER_INVOICE = /return|refund|cancel|trả hàng|hoàn tiền|hủy|huỷ|lost|fail/i;
+const CORRECTION_ACTIONS = new Set(["adjust", "replace", "cancel"]);
+
+export function correctionNeeded(
+  docs: DocumentLink[],
+  channel: string,
+  orderId: string,
+  status: string | null,
+): boolean {
+  if (!status || !RETURN_AFTER_INVOICE.test(status)) return false;
+  const own = docs.filter(
+    (d) => d.source_order_id === orderId && (d.channel === null || d.channel === channel),
+  );
+  const issued = own.some((d) => (d.action ?? "issue") === "issue" && Boolean(d.invoice_no));
+  const corrected = own.some((d) => CORRECTION_ACTIONS.has(d.action ?? ""));
+  return issued && !corrected;
 }
 
 export interface OrderFacts {
@@ -180,6 +203,8 @@ export interface Candidate {
   // the buyer payment of an order evidenced voucher- and shipping-free.
   amount_source?: "finance" | "voucher_free";
   order?: ManualOrder;
+  // The order was returned or undone after its invoice was issued.
+  correction_needed?: boolean;
 }
 
 export function linkedDocument(
@@ -211,13 +236,18 @@ export function classify(
     total_amount: row.total_amount,
   };
   const doc = linkedDocument(docs, channel, row.order_id);
-  if (doc)
+  if (doc) {
+    const correction = correctionNeeded(docs, channel, row.order_id, row.status);
     return {
       ...base,
       category: "already_documented",
-      reasons: [doc.invoice_no ? "invoice_issued" : `document_${doc.state}`],
+      reasons: correction
+        ? ["returned_after_invoice"]
+        : [doc.invoice_no ? "invoice_issued" : `document_${doc.state}`],
       document: { id: doc.id, state: doc.state, invoice_no: doc.invoice_no },
+      ...(correction ? { correction_needed: true } : {}),
     };
+  }
   if (NEVER_REISSUE.has(key))
     return { ...base, category: "already_documented", reasons: ["never_reissue_lock"] };
   const status = norm(row.status);
@@ -340,12 +370,24 @@ export function summarize(candidates: Candidate[], cfg: BridgeConfig) {
     held: { ...bucket("held"), by_missing_fact: heldByReason },
     already_documented: bucket("already_documented"),
     not_eligible: bucket("not_eligible"),
+    returned_after_invoice: (() => {
+      const list = candidates.filter((x) => x.correction_needed);
+      return {
+        count: list.length,
+        total_vnd: list.reduce((s, x) => s + (x.total_amount ?? 0), 0),
+        orders: list.map((x) => ({
+          key: x.key,
+          status: x.status,
+          invoice_no: x.document?.invoice_no ?? null,
+        })),
+      };
+    })(),
   };
 }
 
 async function loadDocuments(DB: D1Database): Promise<DocumentLink[]> {
   const docs = await DB.prepare(
-    `SELECT id, source, source_order_id, state, invoice_no,
+    `SELECT id, source, source_order_id, state, invoice_no, action,
             COALESCE(json_extract(normalized_order_json,'$.channel'),
                      CASE WHEN source LIKE 'manual_%' THEN substr(source, 8) END) AS channel
        FROM vn_einvoice_documents`,

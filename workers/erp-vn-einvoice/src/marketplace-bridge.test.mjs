@@ -212,3 +212,33 @@ test("submit gate is off by default and never reaches the provider", async () =>
   assert.equal(writes(), 0);
   assert.equal(fetchCalls, 0);
 });
+
+test("an invoiced order returned or cancelled later needs a correction until an adjustment exists", () => {
+  const cfg = bridge.bridgeConfig({});
+  const row = (status) => ({
+    marketplace: "shopee", shop_id: "s1", order_id: "R1", created_at: 1762000000,
+    status, total_amount: 99000, items_json: "[]", source_ref: "s",
+  });
+  const issued = { id: "d", source: "manual_shopee", source_order_id: "R1", channel: "shopee", state: "issued", invoice_no: "20", action: "issue" };
+  for (const status of ["Completed", "Order Received", "Delivered", "Confirmed"]) {
+    const c = bridge.classify(row(status), [issued], cfg);
+    assert.equal(c.correction_needed, undefined, status);
+    assert.deepEqual(c.reasons, ["invoice_issued"]);
+  }
+  for (const status of ["Return/Refund", "Package Returned", "Cancelled", "Canceled", "Trả hàng/Hoàn tiền"]) {
+    const c = bridge.classify(row(status), [issued], cfg);
+    assert.equal(c.category, "already_documented", status);
+    assert.equal(c.correction_needed, true, status);
+    assert.deepEqual(c.reasons, ["returned_after_invoice"]);
+  }
+  // An adjustment for the same order clears it; another channel's order does not count.
+  const adjusted = { ...issued, id: "a", action: "adjust", invoice_no: null };
+  assert.equal(bridge.classify(row("Return/Refund"), [issued, adjusted], cfg).correction_needed, undefined);
+  assert.equal(bridge.classify(row("Return/Refund"), [issued, { ...adjusted, channel: "lazada" }], cfg).correction_needed, true);
+  // A document never issued (no invoice number) is not a correction case.
+  assert.equal(bridge.classify(row("Cancelled"), [{ ...issued, invoice_no: null, state: "received" }], cfg).correction_needed, undefined);
+  const sum = bridge.summarize([bridge.classify(row("Cancelled"), [issued], cfg)], cfg);
+  assert.equal(sum.returned_after_invoice.count, 1);
+  assert.equal(sum.returned_after_invoice.total_vnd, 99000);
+  assert.deepEqual(sum.returned_after_invoice.orders, [{ key: "shopee:R1", status: "Cancelled", invoice_no: "20" }]);
+});

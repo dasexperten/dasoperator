@@ -9,6 +9,28 @@ type Env = { DB: D1Database; OZON_API_KEY?: string; OZON_CLIENT_ID?: string;
 export type RequestOzon = (path: string, body?: unknown) => Promise<any>;
 const number = (v: unknown): number | null => v == null || v === '' || !Number.isFinite(Number(v)) ? null : Number(v);
 const positive = (v: unknown) => { const n = number(v); return n != null && n > 0 ? n : null; };
+
+function orderPriceKopecks(product: any): number | null {
+  const price = product.price;
+  const nested = price !== null && typeof price === 'object';
+  const currency = nested ? price.currency : product.currency_code;
+  const value = String((nested ? price.amount : price) ?? '').trim();
+  const parts = /^(\d+)(?:\.(\d{1,2})0*)?$/.exec(value);
+  if (currency !== 'RUB' || !parts) return null;
+  const kopecks = Number(parts[1]) * 100 + Number((parts[2] ?? '').padEnd(2, '0'));
+  return Number.isSafeInteger(kopecks) ? kopecks : null;
+}
+
+function sumOrderPrices(prices: Map<number, number> | undefined, ordered: number) {
+  const tiers = [...(prices ?? [])].sort(([a], [b]) => a - b);
+  const priced = tiers.reduce((sum, [, quantity]) => sum + quantity, 0);
+  const amount = tiers.reduce((sum, [kopecks, quantity]) => sum + kopecks * quantity, 0);
+  return {
+    priced_units: priced,
+    amount_kopecks: priced === ordered && Number.isSafeInteger(amount) ? amount : null,
+    tiers: tiers.map(([price_kopecks, units]) => ({ price_kopecks, units })),
+  };
+}
 export function actionStatus(a: any, at: number) {
   const start = Date.parse(a.date_start), end = Date.parse(a.date_end);
   return !Number.isFinite(start) || !Number.isFinite(end) ? 'unknown' : at < start ? 'future' : at >= end ? 'ended' : 'active';
@@ -36,6 +58,7 @@ export async function readSameCutoffSales(request: RequestOzon, at: number) {
   const day = 86400000, todayStart = Math.floor((at + 4 * 3600000) / day) * day - 4 * 3600000;
   const yesterdayStart = todayStart - day, yesterdayEnd = at - day;
   const totals = new Map<string, { today: number; yesterday: number; cancelled_today: number; cancelled_yesterday: number; buyout_today: number; buyout_yesterday: number }>();
+  const prices = { today: new Map<string, Map<number, number>>(), yesterday: new Map<string, Map<number, number>>() };
   const add = (posting: any, seen: Set<string>) => {
     const key = String(posting.posting_number ?? '');
     if (!key) throw Error('Ozon order has no posting number');
@@ -54,6 +77,12 @@ export async function readSameCutoffSales(request: RequestOzon, at: number) {
       const field: keyof typeof row = posting.status === 'cancelled' ? `cancelled_${period}` : posting.is_marketplace_buyout === true ? `buyout_${period}` : period;
       row[field] += qty;
       totals.set(sku, row);
+      if (field !== period || !Number.isSafeInteger(qty) || qty === 0) continue;
+      const price = orderPriceKopecks(p);
+      if (price == null) continue;
+      const tiers = prices[period].get(sku) ?? new Map<number, number>();
+      tiers.set(price, (tiers.get(price) ?? 0) + qty);
+      prices[period].set(sku, tiers);
     }
   };
   const filter = { since: new Date(yesterdayStart).toISOString(), to: new Date(at).toISOString() };
@@ -80,7 +109,8 @@ export async function readSameCutoffSales(request: RequestOzon, at: number) {
     fbsCursor = data.cursor; fbsCursors.add(fbsCursor);
   }
   if (!fbsComplete) throw Error('Incomplete Ozon FBS orders');
-  return { totals, coverage: { fbo_postings: fboSeen.size, fbs_postings: fbsSeen.size, today_start: new Date(todayStart).toISOString(), yesterday_start: new Date(yesterdayStart).toISOString(), yesterday_cutoff: new Date(yesterdayEnd).toISOString(), basis: 'Заказанные единицы FBO + FBS по времени создания; отмены отдельно' } };
+  return { totals, prices, coverage: { fbo_postings: fboSeen.size, fbs_postings: fbsSeen.size, today_start: new Date(todayStart).toISOString(), yesterday_start: new Date(yesterdayStart).toISOString(), yesterday_cutoff: new Date(yesterdayEnd).toISOString(), basis: 'Заказанные единицы FBO + FBS по времени создания; отмены отдельно',
+    price_basis: 'Цена в строке заказа продавца, RUB; отмены и выкупы площадкой исключены' } };
 }
 
 export async function runPromotionMonitor(env: Env, requestOverride?: RequestOzon) {
@@ -166,12 +196,15 @@ export async function runPromotionMonitor(env: Env, requestOverride?: RequestOzo
       if (old.status === 'active' && !old.is_quarantined && !active.some((m: any) => m.action_id === old.action_id)) row.issues.push(`Потеря участия / окончание акции ${old.action_id}`);
     }
     if (boost.value != null && prev?.boost?.value != null && boost.value < prev.boost.value) row.issues.push(`Снижение подтверждённого бустинга: ${prev.boost.value}% → ${boost.value}%`);
-    const s = sales?.totals.get(String(row.offer_id).trim().toLowerCase());
+    const offer = String(row.offer_id).trim().toLowerCase();
+    const s = sales?.totals.get(offer);
     const today_units = sales ? s?.today ?? 0 : null, yesterday_units = sales ? s?.yesterday ?? 0 : null;
     const delta_units = today_units != null && yesterday_units != null ? today_units - yesterday_units : null;
     const basket = baskets.snapshot?.by_product[String(row.product_id)];
     const { memberships: _, ...rest } = row;
     return { ...rest, boost, today_units, yesterday_units, delta_units, delta_pct: yesterday_units && delta_units != null ? delta_units / yesterday_units * 100 : null,
+      order_prices_today: today_units == null ? null : sumOrderPrices(sales?.prices.today.get(offer), today_units),
+      order_prices_yesterday: yesterday_units == null ? null : sumOrderPrices(sales?.prices.yesterday.get(offer), yesterday_units),
       today_baskets: null, yesterday_baskets: basket?.yesterday ?? null, day_before_yesterday_baskets: basket?.day_before_yesterday ?? null,
       delta_baskets_pct: basket?.yesterday != null && basket.day_before_yesterday != null && basket.day_before_yesterday > 0
         ? (basket.yesterday - basket.day_before_yesterday) / basket.day_before_yesterday * 100 : null,

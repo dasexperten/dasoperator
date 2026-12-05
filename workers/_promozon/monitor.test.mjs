@@ -64,7 +64,14 @@ test('live report connects daily basket analytics through exact marketplace sour
     if (path === '/v5/product/info/prices') return { items: [{ product_id: 1, offer_id: 'DE202AA' }, { product_id: 2, offer_id: 'DE202' }], total: 2 };
     if (path === '/v3/product/info/list') return { items: [{ id: 1, offer_id: 'DE202AA', name: 'DETOX 2in1', sources: [{ sku: 100 }] }, { id: 2, offer_id: 'DE202', name: 'DETOX', availabilities: [{ sku: 200 }] }] };
     if (path === '/v1/actions') return { result: [] };
-    if (path.includes('/posting/')) return { postings: [], has_next: false };
+    if (path.includes('/fbo/')) return { postings: [
+      posting('priced', '2026-11-08T09:00:00Z', 2, { products: [{ offer_id: 'DE202AA', quantity: 2, price: { amount: '638.550000', currency: 'RUB' } }] }),
+      posting('unknown', '2026-11-08T09:01:00Z', 1, { products: [{ offer_id: 'DE202AA', quantity: 1, price: { amount: '638.55', currency: 'KZT' } }] }),
+      posting('excluded', '2026-11-08T09:02:00Z', 4, { status: 'cancelled', products: [{ offer_id: 'DE202AA', quantity: 4, price: { amount: '235', currency: 'RUB' } }] }),
+    ], has_next: false };
+    if (path.includes('/fbs/')) return { postings: [
+      posting('prior', '2026-11-07T09:00:00Z', 3, { products: [{ offer_id: 'DE202AA', quantity: 3, price: '720', currency_code: 'RUB' }] }),
+    ], has_next: false };
     if (path === '/v1/analytics/data') {
       assert.deepEqual(body.metrics, ['hits_tocart']);
       return { result: { data: [[100, '2026-11-07', 7], [100, '2026-11-06', 5], [200, '2026-11-07', 3], [200, '2026-11-06', 3]]
@@ -75,7 +82,10 @@ test('live report connects daily basket analytics through exact marketplace sour
   assert.equal(report.baskets_available, true); assert.equal(report.sales_available, true);
   assert.equal(report.rows[0].yesterday_baskets, 7); assert.equal(report.rows[0].day_before_yesterday_baskets, 5);
   assert.equal(report.baskets_comparable, true);
-  assert.equal(report.rows[0].delta_baskets_pct, 40); assert.equal(report.rows[0].today_units, 0);
+  assert.equal(report.rows[0].delta_baskets_pct, 40); assert.equal(report.rows[0].today_units, 3);
+  assert.deepEqual(report.rows[0].order_prices_today, { priced_units: 2, amount_kopecks: null, tiers: [{ price_kopecks: 63855, units: 2 }] });
+  assert.deepEqual(report.rows[0].order_prices_yesterday, { priced_units: 3, amount_kopecks: 216000, tiers: [{ price_kopecks: 72000, units: 3 }] });
+  assert.deepEqual(report.rows[1].order_prices_today, { priced_units: 0, amount_kopecks: 0, tiers: [] });
   assert.equal(report.rows[1].yesterday_baskets, 3); assert.equal(report.rows[1].delta_baskets_pct, 0);
   assert.equal(report.baskets_period.timezone, 'Europe/Moscow');
   assert.equal(saved.get('ozon:promotion-monitor:latest').baskets_available, true);

@@ -70,7 +70,7 @@ async function createPerfBatch(env: Env, token: string, campaigns: string[], dat
 }
 
 // =============================================================================
-// CRON: Poll Performance API reports (every 2 minutes)
+// CRON: Poll Performance API reports (hourly)
 // =============================================================================
 export async function cronPollPerfReports(env: Env) {
   try {
@@ -82,10 +82,12 @@ export async function cronPollPerfReports(env: Env) {
 
     // Fetch pending reports, mark stale if older than 30 minutes
     const now = Math.floor(Date.now() / 1000);
-    const staleThreshold = now - 30 * 60;
+    // erp-ozon-ads-poll runs once an hour. Allow each submitted batch two
+    // poll opportunities, including batches submitted by the preceding poll.
+    const staleThreshold = now - 2 * 60 * 60;
 
     await env.DB.prepare(
-      "UPDATE perf_reports SET status = 'stale', error_message = 'report timeout 30min' WHERE status = 'pending' AND created_at < ?"
+      "UPDATE perf_reports SET status = 'stale', error_message = 'report timeout 2h' WHERE status = 'pending' AND created_at < ?"
     ).bind(staleThreshold).run();
 
     const pending = await env.DB.prepare(
@@ -150,8 +152,10 @@ export async function cronPollPerfReports(env: Env) {
           const remaining: string[] = JSON.parse(report.remaining_campaigns || '[]');
           if (remaining.length > 0) {
             // No partial batch may be published as total CPC. One export at a time.
+            // The new export has its own submission time. group_id and the
+            // accumulated spend carry the same sales window across all batches.
             await createPerfBatch(env, token, remaining, report.date_from, report.date_to,
-              report.group_id, totals, report.created_at);
+              report.group_id, totals, Math.floor(Date.now() / 1000));
           } else {
             const sales = await env.DB.prepare('SELECT base_sku FROM marketplace_sales_ozon WHERE period_from=? AND period_to=?')
               .bind(report.date_from, report.date_to).all<{ base_sku: string }>();

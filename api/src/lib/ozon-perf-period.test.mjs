@@ -76,7 +76,8 @@ test('actual poller rejects echoed-window mismatch before downloading or changin
  assert.ok(writes.some(w=>w.sql.includes("status = 'error'")&&w.args[0].includes('period')));
 });
 test('actual poller carries totals to next ten campaigns without publishing a partial total',async()=>{
- const{db,writes}=mockDb(makeReport({remaining_campaigns:JSON.stringify(Array.from({length:12},(_,i)=>String(i+10))),accumulated_cpc:'{"de205":1000}'}));
+ const submittedAt=Math.floor(Date.now()/1000)-65*60;
+ const{db,writes}=mockDb(makeReport({created_at:submittedAt,remaining_campaigns:JSON.stringify(Array.from({length:12},(_,i)=>String(i+10))),accumulated_cpc:'{"de205":1000}'}));
  const original=globalThis.fetch;let next;
  globalThis.fetch=async(url,options)=>{
   if(url.endsWith('/token'))return{ok:true,json:async()=>({access_token:'test'})};
@@ -92,4 +93,6 @@ test('actual poller carries totals to next ten campaigns without publishing a pa
  assert.equal(writes.some(w=>w.batch),false);
  const child=writes.find(w=>w.sql.includes('INSERT INTO perf_reports'));
  assert.equal(JSON.parse(child.args[5]).length,2);assert.equal(JSON.parse(child.args[6]).de205,1234);
+ assert.ok(writes.find(w=>w.sql.includes("SET status = 'stale'") && w.sql.includes('created_at <')).args[0]<submittedAt);
+ assert.ok(child.args[1]>submittedAt+60*60);
 });

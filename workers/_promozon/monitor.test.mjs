@@ -54,6 +54,41 @@ test('full catalog includes products without promotions; sales failure is unknow
   assert.equal(report.sales_available, false); assert.equal(report.rows[0].today_units, null);
   assert.equal(saved.coverage.actions_taken, 0);
 });
+test('the live request retries a rate-limited promotion page and saves its membership', async t => {
+  let membershipRequests = 0;
+  let saved;
+  const env = {
+    OZON_CLIENT_ID: 'test-client',
+    OZON_API_KEY: 'test-key',
+    DB: {
+      prepare() {
+        return {
+          bind(...args) { this.args = args; return this; },
+          async first() { return null; },
+          async run() { saved = JSON.parse(this.args[1]); },
+        };
+      },
+    },
+  };
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    const path = new URL(url).pathname;
+    if (path === '/v5/product/info/prices') return Response.json({ items: [{ product_id: 1, offer_id: 'DE202AA' }], total: 1 });
+    if (path === '/v3/product/info/list') return Response.json({ items: [{ id: 1, offer_id: 'DE202AA' }] });
+    if (path === '/v1/actions') return Response.json({ result: [{ id: 8, date_start: '2020-01-01T00:00:00Z', date_end: '2099-01-01T00:00:00Z', action_type: 'ELASTIC_BOOSTING' }] });
+    if (path === '/v2/actions/products') {
+      assert.deepEqual(JSON.parse(init.body), { action_id: 8, limit: 100, last_id: '' });
+      if (++membershipRequests === 1) return new Response(null, { status: 429, headers: { 'Retry-After': '0' } });
+      return Response.json({ result: { products: [{ id: 1, is_quarantined: false, current_boost: 55 }], total: 1 } });
+    }
+    if (path.includes('/posting/')) return Response.json({ postings: [], has_next: false });
+    throw Error(`Unexpected endpoint ${path}`);
+  });
+  const report = await runPromotionMonitor(env);
+  assert.equal(membershipRequests, 2);
+  assert.equal(report.sales_available, true);
+  assert.equal(saved.rows[0].boost.value, 55);
+  assert.equal(saved.coverage.actions_taken, 0);
+});
 test('live report connects daily basket analytics through exact marketplace source IDs, independently of order units', async t => {
   t.mock.method(Date, 'now', () => at);
   const saved = new Map();

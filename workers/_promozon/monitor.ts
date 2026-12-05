@@ -1,6 +1,8 @@
 // Owner 2026-11-08 + Dasha's 24/26/30 October instructions: observe actual
 // boosting, overlapping prices and lost support. No Ozon write endpoints.
 import { readActionProducts } from '../../api/src/lib/ozon-actions';
+// @ts-expect-error shared Seller API reader is a plain JS module
+import { fetchOzonRead } from '../_marketplace/ozon-read-retry.mjs';
 import { loadDailyBaskets, BASKETS_KEY } from './baskets';
 
 export const REPORT_KEY = 'ozon:promotion-monitor:latest';
@@ -121,7 +123,13 @@ export async function runPromotionMonitor(env: Env, requestOverride?: RequestOzo
     if (!['/v1/actions', '/v2/actions/products', '/v2/actions/candidates', '/v3/product/info/list', '/v5/product/info/prices', '/v3/posting/fbo/list', '/v4/posting/fbs/list', '/v1/analytics/data'].includes(path)) throw Error('Ozon monitor read endpoint not allowed');
     const key = env.OZON_API_KEY || env.OZON_SELLER_API_KEY, client = env.OZON_CLIENT_ID || env.OZON_SELLER_CLIENT_ID;
     if (!key || !client) throw Error('Ozon monitor credentials unavailable');
-    const r = await fetch('https://api-seller.ozon.ru' + path, { method: body === undefined ? 'GET' : 'POST', headers: { 'Client-Id': client, 'Api-Key': key, 'Content-Type': 'application/json' }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+    const url = 'https://api-seller.ozon.ru' + path;
+    const init = { method: body === undefined ? 'GET' : 'POST', headers: { 'Client-Id': client, 'Api-Key': key, 'Content-Type': 'application/json' }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) };
+    // Pace consecutive membership pages. Baskets manage their own shared
+    // analytics throttle in loadDailyBaskets.
+    const r: Response = path === '/v2/actions/products' || path === '/v2/actions/candidates'
+      ? (await fetchOzonRead(url, init, { attempts: 3, timeoutMs: 15_000 })).response
+      : await fetch(url, init);
     if (!r.ok) throw Error(`Ozon read ${path}: HTTP ${r.status}`);
     return r.json();
   });

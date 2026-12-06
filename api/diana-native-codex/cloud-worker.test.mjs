@@ -14,8 +14,7 @@ const {default: publicWorker, DianaCodexContainer, NativeCodexService} = await i
 hook.deregister();
 
 const key = 'fixture private service credential 261206';
-const access = 'fixture official workspace credential 261206';
-const env = {DIANA_CODEX_INGRESS_KEY: key, DIANA_CODEX_WORKSPACE_ACCESS_TOKEN: access};
+const env = {DIANA_CODEX_INGRESS_KEY: key};
 const request = () => new Request('https://subscription.internal/infer', {
   method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{"requestId":"fixture"}',
 });
@@ -30,19 +29,19 @@ test('only the named private service reaches inference, and an unprovisioned wor
   assert.equal((await service.fetch(new Request('https://subscription.internal/health'))).status, 404);
   assert.equal((await service.fetch(request())).status, 204);
   assert.equal(reached, 1);
-  const ctx = {container: {running: false, start() { assert.fail('missing workspace token started a container'); }}};
-  const unprovisioned = new DianaCodexContainer(ctx, {DIANA_CODEX_INGRESS_KEY: key});
+  const ctx = {container: {running: false, start() { assert.fail('missing private binding credential started a container'); }}};
+  const unprovisioned = new DianaCodexContainer(ctx, {});
   assert.equal((await unprovisioned.fetch(request())).status, 503);
 });
 
-test('startup after each replacement reuses the workspace login and authenticates exactly one inference', async () => {
+test('startup passes only the internal service credential and forwards one ready inference', async () => {
   let starts = 0;
   let fetched = 0;
   const container = {
     running: false,
     images: {base: 'fixture-image'},
     start(options) {
-      assert.equal(options.env.DIANA_CODEX_WORKSPACE_ACCESS_TOKEN, access);
+      assert.deepEqual(options.env, env);
       assert.equal(options.image, 'fixture-image');
       this.running = true;
       starts++;
@@ -57,7 +56,6 @@ test('startup after each replacement reuses the workspace login and authenticate
         }
         assert.equal(target.url, 'http://container/infer');
         assert.equal(target.headers.get('Authorization'), `Bearer ${key}`);
-        assert.equal(target.headers.get('DIANA_CODEX_WORKSPACE_ACCESS_TOKEN'), null);
         assert.deepEqual(await target.json(), {requestId: 'fixture'});
         fetched++;
         return Response.json({text: 'fixture'});

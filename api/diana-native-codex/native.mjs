@@ -15,11 +15,6 @@ const IMAGE_TYPES = new Map([
   ['image/webp', {extension: 'webp', matches: bytes => bytes.toString('ascii', 0, 4) === 'RIFF' && bytes.toString('ascii', 8, 12) === 'WEBP'}],
 ]);
 const AUTH_ARGS = ['-c', 'forced_login_method="chatgpt"', '-c', 'model_provider="openai"'];
-const SUBSCRIPTION_STATUS = new Set([
-  'Logged in using ChatGPT',
-  'Logged in using access token',
-  'Logged in using personal access token',
-]);
 const EXEC_CONFIG = [
   ...AUTH_ARGS,
   '-c', 'approval_policy="never"',
@@ -198,19 +193,15 @@ function completedText(output) {
   return text.trim();
 }
 
-async function verifyLogin(start, binary, options, accepted = SUBSCRIPTION_STATUS) {
+async function verifyLogin(start, binary, options) {
   const login = await runCli(start, binary, [...AUTH_ARGS, 'login', 'status'], {...options, status: true});
-  if (!login.split(/\r?\n/).some(line => accepted.has(line.trim()))) throw Error('native_subscription_required');
+  if (!login.split(/\r?\n/).some(line => line.trim() === 'Logged in using ChatGPT')) {
+    throw Error('native_subscription_required');
+  }
 }
 
-// The official workspace credential enters only the login process over stdin.
-// A fresh private CODEX_HOME belongs to this single authorized installation.
-export async function establishWorkspaceLogin({accessToken, codexHome, binary = 'codex', start = spawn}) {
-  if (!codexHome || typeof accessToken !== 'string' || !accessToken.trim()) throw Error('native_subscription_required');
-  const env = hostEnvironment(codexHome);
-  const options = {cwd: codexHome, env, timeout: 12_000};
-  await runCli(start, binary, [...AUTH_ARGS, 'login', '--with-access-token'], {...options, input: accessToken.trim() + '\n'});
-  await verifyLogin(start, binary, options, new Set(['Logged in using access token', 'Logged in using personal access token']));
+export function verifyNativeChatGPTLogin({codexHome, binary = 'codex', start = spawn} = {}) {
+  return verifyLogin(start, binary, {env: hostEnvironment(codexHome), timeout: 10_000});
 }
 
 // Options belong to the trusted host configuration, never to a transport request.

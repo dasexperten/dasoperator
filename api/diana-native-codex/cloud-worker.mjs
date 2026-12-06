@@ -42,9 +42,8 @@ export class DianaCodexContainer extends DurableObject {
   async fetch(request) {
     if (!isInference(request)) return response(404, 'not_found');
     const key = this.env.DIANA_CODEX_INGRESS_KEY;
-    const accessToken = this.env.DIANA_CODEX_WORKSPACE_ACCESS_TOKEN;
     const container = this.ctx.container;
-    if (!container || typeof key !== 'string' || key.length < 32 || !accessToken?.trim()) {
+    if (!container || typeof key !== 'string' || key.length < 32) {
       return response(503, 'native_workspace_not_configured');
     }
     const credentials = { Authorization: `Bearer ${key}` };
@@ -53,7 +52,7 @@ export class DianaCodexContainer extends DurableObject {
       if (!container.running) {
         container.start({
           image: container.images.base, instance: 'basic', enableInternet: true,
-          env: { DIANA_CODEX_WORKSPACE_ACCESS_TOKEN: accessToken, DIANA_CODEX_INGRESS_KEY: key },
+          env: { DIANA_CODEX_INGRESS_KEY: key },
         });
       }
       await container.setInactivityTimeout(IDLE_MS);

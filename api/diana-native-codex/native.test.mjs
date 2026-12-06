@@ -3,7 +3,7 @@ import {EventEmitter} from 'node:events';
 import {readFile, stat} from 'node:fs/promises';
 import {PassThrough} from 'node:stream';
 import test from 'node:test';
-import {createNativeCodexInference, establishWorkspaceLogin} from './native.mjs';
+import {createNativeCodexInference, verifyNativeChatGPTLogin} from './native.mjs';
 
 const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a/DsAAAAASUVORK5CYII=';
 const OUTPUT = {
@@ -46,11 +46,6 @@ function fakeCli({login = 'Logged in using ChatGPT', events = DEFAULT_EVENTS, ex
         child.emit('close', 0);
         return;
       }
-      if (args.at(-1) === '--with-access-token') {
-        child.stdout.end();
-        child.emit('close', exit);
-        return;
-      }
       if (stalled) return;
       for (const [index, arg] of args.entries()) {
         if (arg === '--image') call.images.push(await readFile(args[index + 1]));
@@ -64,24 +59,18 @@ function fakeCli({login = 'Logged in using ChatGPT', events = DEFAULT_EVENTS, ex
   return {calls, start};
 }
 
-test('restarts can use an official workspace login through stdin without exporting its credential to inference', async () => {
-  const cli = fakeCli({login: 'Logged in using access token'});
-  const accessToken = 'synthetic workspace credential';
+test('startup and inference check the same browser-authenticated Codex home', async () => {
+  const cli = fakeCli();
   const codexHome = '/synthetic-private-codex-home';
-  await establishWorkspaceLogin({accessToken, codexHome, start: cli.start});
+  await verifyNativeChatGPTLogin({codexHome, start: cli.start});
   await createNativeCodexInference({start: cli.start, codexHome})(REQUEST);
-  const [login, check, nextCheck, inference] = cli.calls;
-  assert.deepEqual(login.args.slice(-2), ['login', '--with-access-token']);
-  assert.equal(login.input, accessToken + '\n');
-  for (const call of [login, check, nextCheck, inference]) {
-    assert.equal(call.options.env.CODEX_HOME, codexHome);
-    assert.equal(Object.values(call.options.env).includes(accessToken), false);
-    assert.equal(call.args.includes(accessToken), false);
+  const [startup, check, inference] = cli.calls;
+  assert.equal(cli.calls.length, 3);
+  for (const call of [startup, check]) {
+    assert.deepEqual(call.args.slice(-2), ['login', 'status']);
+    assert.equal(call.input, '');
   }
-  assert.doesNotMatch(inference.input, /synthetic workspace credential/);
-  const wrongLogin = fakeCli({login: 'Logged in using an API key'});
-  await assert.rejects(establishWorkspaceLogin({accessToken, codexHome, start: wrongLogin.start}), /native_subscription_required/);
-  assert.equal(wrongLogin.calls.length, 2);
+  for (const call of [startup, check, inference]) assert.equal(call.options.env.CODEX_HOME, codexHome);
 });
 
 test('runs subscription-only CLI with task inputs in stdin and returns the legacy receipt', async () => {
@@ -131,10 +120,14 @@ test('refuses an API login before showing the request to the CLI', async () => {
   assert.equal(f.calls[0].input, '');
 });
 
-test('accepts the host’s stored Codex enterprise access-token login without a child env token', async () => {
-  const f = fakeCli({login: 'Logged in using access token'});
-  await createNativeCodexInference({start: f.start})(REQUEST);
-  assert.equal(f.calls[1].options.env.CODEX_ACCESS_TOKEN, undefined);
+test('rejects access-token authentication at startup and before inference', async () => {
+  for (const login of ['Logged in using access token', 'Logged in using personal access token']) {
+    const f = fakeCli({login});
+    await assert.rejects(verifyNativeChatGPTLogin({start: f.start}), /native_subscription_required/);
+    await assert.rejects(createNativeCodexInference({start: f.start})(REQUEST), /native_subscription_required/);
+    assert.equal(f.calls.length, 2);
+    assert.ok(f.calls.every(call => call.input === ''));
+  }
 });
 
 test('supports text without a schema with the default Luna model and rejects unknown request types', async () => {

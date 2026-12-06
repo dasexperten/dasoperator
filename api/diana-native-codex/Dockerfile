@@ -12,5 +12,6 @@ RUN case "$TARGETARCH" in \
 WORKDIR /app
 COPY native.mjs server.mjs cloud-start.mjs ./
 USER node
+ENV CODEX_HOME=/home/node/.codex
 EXPOSE 8080
 CMD ["node", "cloud-start.mjs"]

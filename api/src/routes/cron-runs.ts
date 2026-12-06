@@ -7,6 +7,8 @@
 import { Hono } from 'hono';
 import type { Env } from '../types';
 import { expectedFires } from '../lib/cron-expect';
+// @ts-expect-error plain JS module
+import { directSubscriptionConfigured } from '../lib/diana-direct-think.mjs';
 import SCHEDULES from '../generated/erp-schedules.json';
 import BORN from '../generated/erp-born.json';
 import BUSINESS_SCHEDULES from '../../../scripts/erp-clock/schedules.json';
@@ -99,6 +101,7 @@ route.get('/guard', async (c) => {
     if (r.ok && r.finished_at && !r.dry_run && !skippedReceipt(r.note) && !idleReceipt(r.note)) lastOk.set(r.worker, r.started_at);
   }
 
+  const directReady = directSubscriptionConfigured(c.env);
   const workers = Object.entries(SCHEDULES as Record<string, string[]>).map(([worker, crons]) => {
     const birth = born[worker] ? Date.parse(born[worker]!) : from.getTime();
     const start = new Date(Math.max(from.getTime(), birth));
@@ -129,10 +132,10 @@ route.get('/guard', async (c) => {
     else if (missed > Math.max(1, Math.floor(expected * 0.05))) verdict = 'red';
     else if (dry > 0 || missed > 0 || skipped > 0) verdict = 'yellow';
     else if (expected === 0) verdict = 'quiet';
-    if (worker === 'erp-ugc-direct' && (!directReplies || directReplies.failed > 0)) {
+    if (worker === 'erp-ugc-direct' && (!directReady || !directReplies || directReplies.failed > 0)) {
       verdict = 'red';
       recovered = false;
-      lastError = directReplies
+      lastError = !directReady ? 'Подписочный Codex для ответов в Instagram не подключён' : directReplies
         ? `Ошибка обработки входящих Instagram в диалогах: ${directReplies.failed}`
         : 'Не удалось проверить ошибки обработки входящих Instagram';
     }

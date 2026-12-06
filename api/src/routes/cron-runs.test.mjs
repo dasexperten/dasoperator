@@ -11,14 +11,15 @@ await build({ entryPoints: [fileURLToPath(new URL('./cron-runs.ts', import.meta.
   platform: 'node', format: 'esm', outfile: join(dir, 'route.mjs') });
 const { default: route } = await import(pathToFileURL(join(dir, 'route.mjs')));
 test.after(() => rmSync(dir, { recursive: true, force: true }));
-async function guard(t, at, rows = [], directFailures = 0) {
+async function guard(t, at, rows = [], directFailures = 0, directReady = true) {
   t.mock.method(Date, 'now', () => Date.parse(at));
   const DB = { prepare() { return {
     bind() { return this; },
     async all() { return { results: rows }; },
     async first() { if (directFailures === null) throw Error('Unavailable'); return { failed: directFailures }; },
   }; } };
-  const r = await route.request('/guard?hours=24', {}, { DB });
+  const direct = directReady ? { DIANA_NATIVE_CODEX_ACTIVE: 'enabled', DIANA_NATIVE_CODEX: {fetch() { assert.fail('guard called Codex'); }} } : {};
+  const r = await route.request('/guard?hours=24', {}, { DB, ...direct });
   assert.equal(r.status, 200);
   return (await r.json()).result.workers;
 }
@@ -113,6 +114,9 @@ test('a healthy Instagram timer cannot mask failed or unverified reply processin
   const unverified = find(await guard(t, now, rows, null), name);
   assert.equal(unverified.verdict, 'red');
   assert.match(unverified.last_error, /Не удалось проверить/);
+  const disconnected = find(await guard(t, now, rows, 0, false), name);
+  assert.equal(disconnected.verdict, 'red');
+  assert.match(disconnected.last_error, /Подписочный Codex.*не подключён/);
 });
 
 test('online daily read-back returns the persisted report and receipt, not a health claim', async () => {

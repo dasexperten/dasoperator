@@ -2,6 +2,8 @@ import type {Env} from '../types';
 import {pendingDianaMessages} from './diana-alarm';
 import {reserveDianaCloud,releaseDianaCloud} from './diana-cloud-lock';
 // @ts-expect-error plain JS module
+import {directSubscriptionConfigured} from './diana-direct-think.mjs';
+// @ts-expect-error plain JS module
 import {directAnswerHours} from './diana-work-window.mjs';
 
 // The detector supplies IDs only. Content is fetched by the Workflow itself.
@@ -32,6 +34,7 @@ export async function dispatchDianaDirect(env:Env,priorityEventId?:string,now=Da
   await releaseDianaCloud(env,{kind:'direct',id:active.value});
   await env.DB.prepare("DELETE FROM crm_sync_state WHERE key='diana_direct_active' AND value=?1").bind(active.value).run();
  }
+ if(!directSubscriptionConfigured(env))return {dispatched:false,reason:'direct_subscription_unavailable'};
  // Owner 2026-11-11: payment messages (paid / bank declined) are Diana Direct's first job.
  const notice=(e:any)=>['payout_paid_notice','payout_failed_notice','payout_manual_followup'].includes(e.task)&&typeof e.payout_id==='string'&&String(e.event_id).startsWith('action:')&&String(e.queue_key).startsWith('diana_action_pending:')&&typeof e.cid==='string';
  // Owner 2026-11-11: his Telegram decision is carried out by Diana Direct.
@@ -45,7 +48,6 @@ export async function dispatchDianaDirect(env:Env,priorityEventId?:string,now=Da
  // The native subscription runner accepts one operation at a time. The workflow
  // handles its conversations in parallel, so give it one when that runner is active.
  // Releasing the workflow lock wakes the remaining durable queue immediately.
- const batchSize=env.DIANA_NATIVE_CODEX_ACTIVE==='enabled'?1:4;
  const ready:{item:any;attempt:number;revisit?:boolean;look:number;stateUpdatedAt:number}[]=[];let earliest=Infinity;
  for(const item of pending){
   let nextAttempt=1;
@@ -80,7 +82,7 @@ export async function dispatchDianaDirect(env:Env,priorityEventId?:string,now=Da
     nextAttempt=Number(state.attempt??1)+1;
    }
   }
-  ready.push({item,attempt:nextAttempt,revisit,look,stateUpdatedAt:row?.updated_at??0});if(ready.length>=batchSize)break;
+  ready.push({item,attempt:nextAttempt,revisit,look,stateUpdatedAt:row?.updated_at??0});break;
  }
  if(!ready.length)return Number.isFinite(earliest)?{dispatched:false,reason:'media_retry_waiting',retry_at:earliest}:{dispatched:false,reason:'no_direct_signal_ready'};
  // The attempt counter may restart after a review. A persisted outcome is a

@@ -9,7 +9,7 @@ const at=Date.parse('2026-11-11T09:00:00+03:00');
 function fixture(t){
  const sql=new DatabaseSync(':memory:');t.after(()=>sql.close());sql.exec('CREATE TABLE crm_sync_state(key TEXT PRIMARY KEY,value TEXT,updated_at INTEGER)');
  const DB={prepare(q){let v=[];const p={bind(...args){v=args;return p;},async first(){return sql.prepare(q).get(...v)??null},async all(){return {results:sql.prepare(q).all(...v)}},async run(){return {meta:{changes:Number(sql.prepare(q).run(...v).changes)}}}};return p;}};
- const created=[];const env={DB,DIANA_DIRECT:{async create(input){created.push(input)}}};
+ const created=[];const env={DB,DIANA_NATIVE_CODEX_ACTIVE:'enabled',DIANA_NATIVE_CODEX:{async fetch(){assert.fail('dispatcher ran the model');}},DIANA_DIRECT:{async create(input){created.push(input)}}};
  const set=(key,value,updatedAt=at)=>sql.prepare('INSERT OR REPLACE INTO crm_sync_state VALUES(?,?,?)').run(key,JSON.stringify(value),updatedAt);
  const signal={cid:'chat',message_id:'m1',event_id:'message:m1',handle:'creator',at:new Date(at).toISOString(),reason:'new_message'};
  set('diana_round_alarm:chat',signal);return {env,sql,set,signal,created};
@@ -61,9 +61,16 @@ test('an ended retry that wrote no newer outcome is parked instead of reopening 
  assert.equal(f.created.length,1);
  assert.equal(JSON.parse(f.sql.prepare('SELECT value FROM crm_sync_state WHERE key=?').get(key).value).reason,'terminal_workflow_without_verified_receipt');
 });
-test('one cloud invocation batches four distinct incoming conversations without message content',async t=>{
- const f=fixture(t);for(let n=2;n<=5;n++){const id='m'+n;f.set('diana_round_alarm:chat'+n,{cid:'chat'+n,message_id:id,event_id:'message:'+id,handle:'creator'+n,at:new Date(at-n*1000).toISOString()});}
- const out=await dispatchDianaDirect(f.env,undefined,at);assert.equal(out.dispatched,true);assert.equal(out.event_ids.length,4);assert.equal(f.created.length,1);assert.equal(f.created[0].params.events.length,4);assert.equal(new Set(f.created[0].params.events.map(e=>e.cid)).size,4);assert.ok(f.created[0].params.events.every(e=>!('text' in e)));
+test('without the subscription, the queue waits without starting a workflow or consuming an attempt',async t=>{
+ const f=fixture(t);
+ delete f.env.DIANA_NATIVE_CODEX_ACTIVE;
+ const key='diana_direct_event:message:m1';
+ f.set(key,{status:'pending',reason:'direct_execution_failed',attempt:2});
+ const before=f.sql.prepare('SELECT value,updated_at FROM crm_sync_state WHERE key=?').get(key);
+ assert.deepEqual(await dispatchDianaDirect(f.env,undefined,at),{dispatched:false,reason:'direct_subscription_unavailable'});
+ assert.deepEqual(f.sql.prepare('SELECT value,updated_at FROM crm_sync_state WHERE key=?').get(key),before);
+ assert.ok(f.sql.prepare("SELECT 1 FROM crm_sync_state WHERE key='diana_round_alarm:chat'").get());
+ assert.equal(f.created.length,0);
 });
 test('the single-session native runner takes a conversation without dropping the rest of the queue',async t=>{
  const f=fixture(t);
@@ -78,8 +85,11 @@ test('the single-session native runner takes a conversation without dropping the
  const next=await dispatchDianaDirect(f.env,undefined,at+181000);
  assert.deepEqual(next.event_ids,['message:m1']);
 });
-test('terminal batch without receipts flags each unresolved signal for review',async t=>{
- const f=fixture(t);f.set('diana_round_alarm:second',{cid:'second',message_id:'m2',event_id:'message:m2',at:new Date(at).toISOString()});await dispatchDianaDirect(f.env,undefined,at);f.env.DIANA_DIRECT.get=async()=>({status:async()=>({status:'errored'})});await dispatchDianaDirect(f.env,undefined,at+181000);
+test('an older terminal batch without receipts still flags each unresolved signal for review',async t=>{
+ const f=fixture(t);f.set('diana_round_alarm:second',{cid:'second',message_id:'m2',event_id:'message:m2',at:new Date(at).toISOString()});
+ await dispatchDianaDirect(f.env,undefined,at);
+ f.set('diana_direct_instance:'+f.created[0].id,{event_ids:['message:m1','message:m2'],created_at:at});
+ f.env.DIANA_DIRECT.get=async()=>({status:async()=>({status:'errored'})});await dispatchDianaDirect(f.env,undefined,at+181000);
  for(const id of ['message:m1','message:m2']){const row=f.sql.prepare('SELECT value FROM crm_sync_state WHERE key=?').get('diana_direct_event:'+id);assert.equal(JSON.parse(row.value).status,'needs_review');}assert.equal(f.created.length,1);
 });
 test('Owner 2026-11-29: at night the Gold welcome leaves at once, an ordinary message waits for 06:00',async t=>{

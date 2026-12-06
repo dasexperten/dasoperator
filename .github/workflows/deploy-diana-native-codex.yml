@@ -23,7 +23,6 @@ jobs:
         working-directory: api/diana-native-codex
         run: node --test *.test.mjs
       - name: Deploy the private Worker and container image
-        working-directory: api/diana-native-codex
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_SUBSCRIPTION_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: 081ddb85cb399ad62a70210328d744fc
@@ -35,4 +34,4 @@ jobs:
           test "$(git rev-parse HEAD)" = "$(git rev-parse FETCH_HEAD)"
           git diff --quiet HEAD --
           test -n "$CLOUDFLARE_API_TOKEN"
-          npx --yes wrangler@4.164.0 deploy --keep-vars
+          npx --yes wrangler@4.164.0 deploy --config api/diana-native-codex/wrangler.jsonc --keep-vars

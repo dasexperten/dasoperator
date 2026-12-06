@@ -16,7 +16,11 @@ export async function claudeSubscriptionInference(messages, {binding, requestId,
     body: JSON.stringify({requestId, operation, messages, schema}),
     signal: AbortSignal.timeout(180_000),
   });
-  if (!response.ok) throw Error(`subscription_runner_http_${response.status}`);
+  if (!response.ok) {
+    // The runner names its reason with a fixed code (never content); keep it next to the status.
+    const code = await response.json().then(body => body?.reason ?? body?.error).catch(() => null);
+    throw Error(`subscription_runner_http_${response.status}${typeof code === 'string' && /^native_[a-z_]{1,60}$/.test(code) ? `:${code}` : ''}`);
+  }
   const result = await response.json();
   const receipt = result?.receipt;
   if (receipt?.transport !== 'claude-code-native' || receipt.auth !== 'subscription'

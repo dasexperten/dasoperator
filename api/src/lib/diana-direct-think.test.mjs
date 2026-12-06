@@ -24,7 +24,7 @@ test('a missing, failing or non-subscription runner never falls back to another 
  const messages=[{role:'user',content:'fixture'}];
  await assert.rejects(directThink(previousDoor,'reply')(messages),/direct_subscription_unavailable/);
  const failing={...previousDoor,DIANA_CLAUDE_ACTIVE:'enabled',DIANA_CLAUDE:{async fetch(){return Response.json({error:'native_subscription_limit'},{status:503});}}};
- await assert.rejects(directThink(failing,'reply')(messages),error=>error.message==='subscription_runner_http_503');
+ await assert.rejects(directThink(failing,'reply')(messages),error=>error.message==='subscription_runner_http_503:native_subscription_limit');
  for(const over of [{auth:'api'},{transport:'codex-native'},{model:'claude-opus-5-5'},{requestId:'other'}]){
   const env={DIANA_CLAUDE_ACTIVE:'enabled',DIANA_CLAUDE:{async fetch(_u,init){return Response.json({text:'ok',receipt:receiptFor(init.body,over)});}}};
   await assert.rejects(directThink(env,'reply')(messages),/invalid_subscription_receipt/);

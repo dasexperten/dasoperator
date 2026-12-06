@@ -29,3 +29,17 @@ test('a lost subscription answers 503 so ERP keeps the queue waiting', async () 
   } finally { server.close(); }
 });
 
+test('the exact ERP request crosses the private ingress and the subscription receipt is verified', async () => {
+  const { directThink } = await import('../src/lib/diana-direct-think.mjs');
+  const messages = [{ role: 'user', content: 'Name the color', images: [{ mediaType: 'image/png', data: 'fixture' }] }];
+  const {server, url} = await listen(async ({ requestId, operation, messages: passed }) => {
+    assert.deepEqual(passed, messages);
+    return { text: 'red', receipt: { transport: 'claude-code-native', auth: 'subscription', model: 'claude-sonnet-5-5', requestId, operation } };
+  });
+  try {
+    const binding = { fetch: (target, init) => fetch(url + new URL(target).pathname, { ...init, headers: { ...init.headers, Authorization: `Bearer ${key}` } }) };
+    const result = await directThink({ DIANA_CLAUDE: binding }, 'image', { probeNative: true })(messages);
+    assert.equal(result.text, 'red');
+    assert.equal(result.receipt.model, 'claude-sonnet-5-5');
+  } finally { server.close(); }
+});

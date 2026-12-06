@@ -18,7 +18,7 @@ async function guard(t, at, rows = [], directFailures = 0, directReady = true) {
     async all() { return { results: rows }; },
     async first() { if (directFailures === null) throw Error('Unavailable'); return { failed: directFailures }; },
   }; } };
-  const direct = directReady ? { DIANA_NATIVE_CODEX_ACTIVE: 'enabled', DIANA_NATIVE_CODEX: {fetch() { assert.fail('guard called Codex'); }} } : {};
+  const direct = directReady ? { DIANA_CLAUDE_ACTIVE: 'enabled', DIANA_CLAUDE: {fetch() { assert.fail('guard called Codex'); }} } : {};
   const r = await route.request('/guard?hours=24', {}, { DB, ...direct });
   assert.equal(r.status, 200);
   return (await r.json()).result.workers;

@@ -336,11 +336,13 @@ service = "erp-vn-einvoice"
 binding = "CODEX_DOOR"
 service = "organizacia"
 
-# Diana uses the official subscription client. This binding also allows checks before activation.
+# Owner 2026-12-06: Diana Direct thinks with Claude Sonnet via the official Claude Code CLI on the
+# Claude subscription. Replies go out only when the DIANA_CLAUDE_ACTIVE secret is "enabled";
+# the fixed checks can probe the binding before that.
 [[services]]
-binding = "DIANA_NATIVE_CODEX"
-service = "dasoperator-direct-native"
-entrypoint = "NativeCodexService"
+binding = "DIANA_CLAUDE"
+service = "dasoperator-direct-claude"
+entrypoint = "ClaudeDirectService"
 
 # Owner 2026-11-06: keep worker logs so an outage has its cause on record.
 [observability]

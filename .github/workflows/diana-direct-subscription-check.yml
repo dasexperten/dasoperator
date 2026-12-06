@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       native_probe:
-        description: Probe the private native Codex binding before activation
+        description: Probe the private Claude runner before activation
         type: boolean
         default: false
 permissions:
@@ -24,5 +24,5 @@ jobs:
             -H "X-Codex-Route-Secret: $DIRECT_SECRET" \
             "$@" \
             https://dasoperator-api.dasexperten.workers.dev/internal/ugc/direct-subscription-check)
-          printf '%s' "$response" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d.get("ok") and d.get("model_verified") and d.get("image_verified"), d; assert sys.argv[1] != "true" or d.get("transport") == "codex-native", d' "$NATIVE_PROBE"
+          printf '%s' "$response" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d.get("ok") and d.get("model_verified") and d.get("image_verified"), d; assert sys.argv[1] != "true" or d.get("transport") == "claude-code-native", d' "$NATIVE_PROBE"
           echo 'Subscription inference verified'

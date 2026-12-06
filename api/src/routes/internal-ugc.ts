@@ -27,12 +27,12 @@ route.post('/direct-subscription-check', async c => {
     const {directThink}=await import('../lib/diana-direct-think.mjs');
     const probeNative=c.req.header('X-Diana-Inference')==='native';
     const think=(operation:string)=>directThink(c.env,operation,{probeNative});
-    const pixel='iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAfElEQVR4nNXOQREAMAjAsK7+PTMRPLhGQd7QJnESJ3ESJ3ESJ3ESJ3ESJ3ESJ3ESJ3ESJ3ESJ3ESJ3ESJ3ESJ3ESJ3ESJ3ESJ3ESJ3ESJ3ESJ3ESJ3ESJ3ESJ3ESJ3ESJ3ESJ3ESJ3ESJ3ESJ3ESJ3ESJ3ESJ3ES53Vg6wNShQF/fRSLfgAAAABJRU5ErkJggg==';
+    const pixel='iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAeUlEQVR4nO3PQQkAMAzAwIqof2UTMxF7HINABFzm7H7dcEEDWtCAFjSgBQ1oQQNa0IAWNKAFDWhBA1rQgBY0oAUNaEEDWtCAFjSgBQ1oQQNa0IAWNKAFDWhBA1rQgBY0oAUNaEEDWtCAFjSgBQ1oQQNa0IAWNKAFj12qxUDxeFqrFAAAAABJRU5ErkJggg==';
     stage='image';const image=await think('image')([{role:'user',content:'Name the single color of the image in English using one word.',images:[{mediaType:'image/png',data:pixel}]}],{model:'gpt-6.1-terra'});
     stage='reply';
     const out=await think('reply')([{role:'user',content:'Reply with the single word OK.'}],{model:'gpt-6.1-terra'});
     const imageOk=/\bred\b/i.test(image.text);
-    return c.json({ok:imageOk&&out.text.trim().toLowerCase().startsWith('ok'),model_verified:out.receipt.model==='gpt-6.1-terra',image_verified:imageOk,transport:out.receipt.transport});
+    return c.json({ok:imageOk&&out.text.trim().toLowerCase().startsWith('ok'),model_verified:/^claude-sonnet-/.test(String(out.receipt.model)),model:out.receipt.model,image_verified:imageOk,transport:out.receipt.transport});
   } catch (error) { const code=String((error as Error)?.message??''); return c.json({ok:false,error:/^(?:direct_(?:subscription_unavailable|invalid_model|invalid_operation)|subscription_runner_http_\d{3}|invalid_subscription_receipt)$/.test(code)?code:'subscription_check_failed',stage},503); }
 });
 // Owner 2026-11-18 acceptance test for Diana's permanent layer (CORE): a made-up conversation, no real
@@ -52,7 +52,7 @@ route.post('/core-test', async c => {
     let nativeVerified=false;
     const infer=async(messages:any,options:any={})=>{
       const result=await directThink(c.env,options.model==='gpt-6.1-terra'?'reply':options.model==='gpt-6-luna'?'image':'context',{probeNative})(messages,options);
-      if(result.receipt.transport==='codex-native')nativeVerified=true;
+      if(result.receipt.transport==='claude-code-native')nativeVerified=true;
       return result;
     };
     const PAGE='1697038263872226', her={id:'core-test-blogger',username:'core_test'};

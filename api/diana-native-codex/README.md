@@ -1,9 +1,0 @@
-# Diana Direct with subscription Codex
-
-The official CLI only prepares the result. Diana Direct in ERP owns reading Instagram, determining the next action, sending a reply and verifying delivery. The private Worker never receives an Instagram credential and has no public route.
-
-Sign in to the official CLI on the authorized cloud host using the browser flow. For a headless host, use `codex login --device-auth` and complete sign-in on the official ChatGPT page. At startup the image requires the CLI to report `Logged in using ChatGPT` from that host's `CODEX_HOME`, and it checks again before inference. The host must preserve its own credential store across restarts. The Cloudflare image alone has an ephemeral filesystem and needs persistent sign-in storage before it can serve inference. Keep `DIANA_CODEX_INGRESS_KEY` unset until that storage is provisioned. This key authenticates only the private connection between the Worker and its runtime.
-
-Before routing live Direct traffic, deploy from the exact approved `main` revision with the private `DIANA_NATIVE_CODEX` service binding to the `NativeCodexService` entrypoint. Keep `DIANA_NATIVE_CODEX_ACTIVE` unset. Run the ERP’s fixed Direct subscription and CORE tests with the existing subscription-check authentication and `X-Diana-Inference: native`. Repeat a fixed test after the container has gone idle to confirm cold start. These tests use fictional conversations and have no send path.
-
-Enable `DIANA_NATIVE_CODEX_ACTIVE=enabled` only after both tests succeed in the deployed account. Verify the three-minute read cadence and the exact Meta receipt of the first naturally eligible reply. If the native path fails, remove the activation value. The inbox continues to be checked and the Direct queue waits for the subscription to return. Keep its delivery receipts for reconciliation. Meta’s automated reply window still applies to the backlog.

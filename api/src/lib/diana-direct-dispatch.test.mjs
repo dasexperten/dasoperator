@@ -9,7 +9,7 @@ const at=Date.parse('2026-11-11T09:00:00+03:00');
 function fixture(t){
  const sql=new DatabaseSync(':memory:');t.after(()=>sql.close());sql.exec('CREATE TABLE crm_sync_state(key TEXT PRIMARY KEY,value TEXT,updated_at INTEGER)');
  const DB={prepare(q){let v=[];const p={bind(...args){v=args;return p;},async first(){return sql.prepare(q).get(...v)??null},async all(){return {results:sql.prepare(q).all(...v)}},async run(){return {meta:{changes:Number(sql.prepare(q).run(...v).changes)}}}};return p;}};
- const created=[];const env={DB,DIANA_NATIVE_CODEX_ACTIVE:'enabled',DIANA_NATIVE_CODEX:{async fetch(){assert.fail('dispatcher ran the model');}},DIANA_DIRECT:{async create(input){created.push(input)}}};
+ const created=[];const env={DB,DIANA_CLAUDE_ACTIVE:'enabled',DIANA_CLAUDE:{async fetch(){assert.fail('dispatcher ran the model');}},DIANA_DIRECT:{async create(input){created.push(input)}}};
  const set=(key,value,updatedAt=at)=>sql.prepare('INSERT OR REPLACE INTO crm_sync_state VALUES(?,?,?)').run(key,JSON.stringify(value),updatedAt);
  const signal={cid:'chat',message_id:'m1',event_id:'message:m1',handle:'creator',at:new Date(at).toISOString(),reason:'new_message'};
  set('diana_round_alarm:chat',signal);return {env,sql,set,signal,created};
@@ -63,7 +63,7 @@ test('an ended retry that wrote no newer outcome is parked instead of reopening 
 });
 test('without the subscription, the queue waits without starting a workflow or consuming an attempt',async t=>{
  const f=fixture(t);
- delete f.env.DIANA_NATIVE_CODEX_ACTIVE;
+ delete f.env.DIANA_CLAUDE_ACTIVE;
  const key='diana_direct_event:message:m1';
  f.set(key,{status:'pending',reason:'direct_execution_failed',attempt:2});
  const before=f.sql.prepare('SELECT value,updated_at FROM crm_sync_state WHERE key=?').get(key);
@@ -74,7 +74,7 @@ test('without the subscription, the queue waits without starting a workflow or c
 });
 test('the single-session native runner takes a conversation without dropping the rest of the queue',async t=>{
  const f=fixture(t);
- f.env.DIANA_NATIVE_CODEX_ACTIVE='enabled';
+ f.env.DIANA_CLAUDE_ACTIVE='enabled';
  f.set('diana_round_alarm:priority',{cid:'cart-chat',message_id:'m2',event_id:'message:m2',at:new Date(at-1000).toISOString(),pay:true});
  const first=await dispatchDianaDirect(f.env,undefined,at);
  assert.deepEqual(first.event_ids,['message:m2']);

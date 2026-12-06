@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       native_probe:
-        description: Probe the private native Codex binding before activation
+        description: Probe the private Claude runner before activation
         type: boolean
         default: false
 permissions:

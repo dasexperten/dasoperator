@@ -7,6 +7,7 @@ export async function subscriptionInference(messages, { binding, requestId, oper
   const response = await binding.fetch('https://subscription.internal/infer', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ requestId, operation, messages, model, schema }),
+    signal: AbortSignal.timeout(180_000),
   });
   if (!response.ok) throw Error(`subscription_runner_http_${response.status}`);
   const result = await response.json();

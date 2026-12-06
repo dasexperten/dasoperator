@@ -1,9 +1,17 @@
-// Use the existing organization subscription door; no separate Diana service.
+import { subscriptionInference } from './diana-subscription-transport.mjs';
+
 // Inputs are passed only in the request and must never be logged or persisted.
 export function directThink(env, operation) {
   return async (messages, {model = operation === 'reply' ? 'gpt-6.1-terra' : 'gpt-6-luna', schema} = {}) => {
     if (!['context','image','reply'].includes(operation)) throw Error('direct_invalid_operation');
     if (!['gpt-6-luna','gpt-6.1-terra'].includes(model)) throw Error('direct_invalid_model');
+    // This private binding must point to the organization's authorized Codex holder.
+    // If configured, its failure stays visible. Sending the same request elsewhere
+    // would repeat inference for private creator content.
+    if (env.DIANA_NATIVE_CODEX) {
+      const requestId = crypto.randomUUID();
+      return subscriptionInference(messages, {binding:env.DIANA_NATIVE_CODEX, requestId, operation, model, schema});
+    }
     if (!env.CODEX_DOOR?.fetch || !env.CODEX_ROUTE_SECRET) throw Error('direct_subscription_unavailable');
     const images=[];
     const input=messages.map(message=>{

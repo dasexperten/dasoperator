@@ -26,3 +26,24 @@ test('preserves the safe terminal category when Terra returns no image answer',a
  const env={CODEX_ROUTE_SECRET:'x',CODEX_DOOR:{async fetch(){return Response.json({error:'empty_answer_failed'},{status:502});}}};
  await assert.rejects(directThink(env,'image')([{role:'user',content:'read'}],{model:'gpt-6.1-terra'}),error=>error.message==='direct_upstream_empty_answer_failed');
 });
+
+test('the private native binding receives original input and only its matching subscription receipt is accepted',async()=>{
+ const messages=[{role:'user',content:'name the color',images:[{mediaType:'image/png',data:'YQ=='}]}];
+ const schema={type:'object',properties:{color:{type:'string'}},required:['color'],additionalProperties:false};
+ const env={DIANA_NATIVE_CODEX:{async fetch(url,init){
+  assert.equal(url,'https://subscription.internal/infer');
+  const {requestId,operation,model,messages:input,schema:outputSchema}=JSON.parse(init.body);
+  assert.deepEqual(input,messages);assert.deepEqual(outputSchema,schema);
+  assert.equal(operation,'image');assert.equal(model,'gpt-6-luna');
+  return Response.json({text:'{"color":"red"}',receipt:{transport:'codex-native',auth:'subscription',model,operation,requestId}});
+ }}};
+ const result=await directThink(env,'image')(messages,{schema});
+ assert.equal(result.text,'{"color":"red"}');
+});
+
+test('native unavailability never repeats a creator request through the other door',async()=>{
+ let calls=0;
+ const env={CODEX_ROUTE_SECRET:'fixture',CODEX_DOOR:{async fetch(){calls++;}},DIANA_NATIVE_CODEX:{async fetch(){return new Response(null,{status:503});}}};
+ await assert.rejects(directThink(env,'reply')([{role:'user',content:'fixture'}]),/subscription_runner_http_503/);
+ assert.equal(calls,0);
+});

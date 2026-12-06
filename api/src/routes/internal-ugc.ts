@@ -31,7 +31,7 @@ route.post('/direct-subscription-check', async c => {
     const out=await directThink(c.env,'reply')([{role:'user',content:'Reply with the single word OK.'}],{model:'gpt-6.1-terra'});
     const imageOk=/\bred\b/i.test(image.text);
     return c.json({ok:imageOk&&out.text.trim().toLowerCase().startsWith('ok'),model_verified:out.receipt.model==='gpt-6.1-terra',image_verified:imageOk});
-  } catch (error) { const code=String((error as Error)?.message??''); return c.json({ok:false,error:/^direct_(?:inference_http_\d{3}|upstream_http_\d{3}|upstream_model_not_verified|upstream_empty_answer(?:_(?:completed|failed|incomplete|no_terminal))?|upstream_codex_no_pass|inference_invalid_receipt|subscription_unavailable|invalid_model|invalid_image)$/.test(code)?code:'subscription_check_failed',stage},503); }
+  } catch (error) { const code=String((error as Error)?.message??''); return c.json({ok:false,error:/^(?:direct_(?:inference_http_\d{3}|upstream_http_\d{3}|upstream_model_not_verified|upstream_empty_answer(?:_(?:completed|failed|incomplete|no_terminal))?|upstream_codex_no_pass|inference_invalid_receipt|subscription_unavailable|invalid_model|invalid_image)|subscription_runner_http_\d{3}|invalid_subscription_receipt)$/.test(code)?code:'subscription_check_failed',stage},503); }
 });
 // Owner 2026-11-18 acceptance test for Diana's permanent layer (CORE): a made-up conversation, no real
 // creator, no send, no payout. The blogger has the cart with our product and price, then sends an article

@@ -420,6 +420,13 @@ export async function handleScheduled(
   // Each lane runs only when due — 3 min after activity, then 15, then 30.
   // Must stay ABOVE the email-harvest branch, which returns on this tick.
   if (cron === '* * * * *') {
+    // The dedicated timer starts at minute 0 of each slot. A missed scan can
+    // start on either following minute, under the same durable slot claim.
+    if (new Date(event.scheduledTime || Date.now()).getUTCMinutes() % 3 !== 0) {
+      _ctx.waitUntil(import('./cron-steps')
+        .then(({ STEPS }) => STEPS['erp-ugc-direct']!(env))
+        .catch(() => console.error('[erp-ugc-direct] fallback scan failed')));
+    }
     // Owner 2026-11-19: the one-off reading of views for the newest 500 reels moves one step a minute and ends itself.
     try {
       // @ts-ignore plain JS module
@@ -438,21 +445,14 @@ export async function handleScheduled(
       _ctx.waitUntil(tickDieterQueueRecovery(env).catch(()=>console.error('[dieter-recovery] check unavailable')));
       await tickDiterUgcAlarm(env,new Date(event.scheduledTime || Date.now()));
     } catch (e) { recordFailure(e); console.error('[erp-ugc-diter] failed'); }
-    // Owner 2026-10-16: the Direct and payout lanes moved to their own ERP workers
-    // (erp-ugc-direct, erp-ugc-payouts → cron-steps.ts). Safety net: if a worker's own timer
-    // has not run in the last 3 minutes, the ERP's minute tick runs the same step itself —
-    // the 3 / 15 / 30 state is one row per lane, so a step never runs twice in a slot.
+    // The independent payout fallback shares its fixed ten-minute clock.
     try {
-      const { STEPS } = await import('./cron-steps');
-      for (const w of ['erp-ugc-direct', 'erp-ugc-payouts']) {
-        // Owner 2026-11-29: the Direct step runs at night too; it then sends only Gold welcomes.
-        // Owner 09.11: payout fallback shares the fixed ten-minute clock.
-        if (w === 'erp-ugc-payouts' && new Date(event.scheduledTime || Date.now()).getUTCMinutes() % 10 !== 0) continue;
+      if (new Date(event.scheduledTime || Date.now()).getUTCMinutes() % 10 === 0) {
+        const { STEPS } = await import('./cron-steps');
         const fresh = await env.DB.prepare(
           `SELECT 1 FROM erp_cron_runs WHERE worker=?1 AND cron<>'manual' AND started_at >= ?2 LIMIT 1`
-        ).bind(w, new Date(Date.now() - 3 * 60_000).toISOString()).first();
-        const step = STEPS[w];
-        if (!fresh && step) console.log(`[cron:${w}:fallback] ${await step(env)}`);
+        ).bind('erp-ugc-payouts', new Date(Date.now() - 3 * 60_000).toISOString()).first();
+        if (!fresh) console.log(`[cron:erp-ugc-payouts:fallback] ${await STEPS['erp-ugc-payouts']!(env)}`);
       }
     } catch (e) { recordFailure(e); console.error('[cron:ugc-fallback] failed:', e); }
     // Owner 2026-11-08: payout-summary and its minute-tick fallback are removed.

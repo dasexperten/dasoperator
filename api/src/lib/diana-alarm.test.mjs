@@ -4,7 +4,7 @@ import {build} from 'esbuild';
 import {fileURLToPath} from 'node:url';
 import {DatabaseSync} from 'node:sqlite';
 async function load(path){const b=await build({entryPoints:[fileURLToPath(new URL(path,import.meta.url))],bundle:true,platform:'node',format:'esm',write:false});return import('data:text/javascript;base64,'+Buffer.from(b.outputFiles[0].text).toString('base64'))}
-const {detectDianaMessages,dianaWindow,acknowledgeDianaEvent,pendingDianaMessages}=await load('./diana-alarm.ts');
+const {detectDianaMessages,acknowledgeDianaEvent,pendingDianaMessages}=await load('./diana-alarm.ts');
 const {DianaWake}=await load('../diana-wake.ts');
 const at=(h,m=0,s=0)=>Date.UTC(2026,10,6,h-4,m,s);
 function fixture(){
@@ -16,8 +16,6 @@ function fixture(){
  const fetch=async(url)=>{calls.push(url);const p=new URL(url);if(p.searchParams.get('fields')==='access_token')return Response.json({access_token:'fake'});if(p.pathname.endsWith('/conversations'))return Response.json({data:['one','two','three'].map(id=>({id,updated_time:'new'}))});const id=p.pathname.split('/').at(-1);return Response.json({participants:{data:[{id:'person-'+id,username:id}]},messages:{data:[{id:'message-'+id,created_time:'2026-11-06T15:00:00Z',from:{id:'person-'+id}}]}})};
  return {env,state,calls,dispatched,fetch,db};
 }
-test('Yerevan window 06 inclusive to 02 exclusive',()=>{assert.ok(dianaWindow(at(6)));assert.ok(dianaWindow(at(1,59)));assert.ok(!dianaWindow(at(2)));assert.ok(!dianaWindow(at(5,59)))});
-test('outside window makes no request',async t=>{const f=fixture();t.after(()=>f.db.close());t.mock.method(globalThis,'fetch',f.fetch);assert.ok((await detectDianaMessages(f.env,at(3))).outside_window);assert.equal(f.calls.length,0)});
 test('Graph outage still dispatches durable pending queue',async t=>{const f=fixture();t.after(()=>f.db.close());t.mock.method(globalThis,'fetch',async()=>new Response('',{status:503}));assert.equal((await detectDianaMessages(f.env,at(19))).errors,1);assert.equal(f.dispatched.length,1)});
 test('all pending go to highest peer once while busy',async t=>{const f=fixture();t.after(()=>f.db.close());for(const cid of ['one','two','three'])f.state.set('diana_round_alarm:'+cid,JSON.stringify({cid,message_id:cid,event_id:'message:'+cid}));const peer=role=>({readyState:1,meta:{role,busy:false},sent:[],deserializeAttachment(){return this.meta},serializeAttachment(v){this.meta=v},send(v){this.sent.push(JSON.parse(v))}});const backup=peer('backup'),primary=peer('primary');const o=new DianaWake({getWebSockets:()=>[backup,primary]},f.env);await o.fetch(new Request('https://wake/dispatch'));assert.equal(primary.sent[0].messages.length,3);assert.equal(backup.sent.length,0);assert.equal((await(await o.fetch(new Request('https://wake/dispatch'))).json()).reason,'diana_working')});
 test('cloud-only instruction preserves pending messages and never dispatches them to a connected computer',async t=>{const f=fixture();t.after(()=>f.db.close());f.state.set('diana_machine_dispatch','disabled');f.state.set('diana_round_alarm:chat',JSON.stringify({cid:'chat',message_id:'m',event_id:'message:m'}));const peer={readyState:1,meta:{role:'primary',busy:false},sent:[],deserializeAttachment(){return this.meta},serializeAttachment(v){this.meta=v},send(v){this.sent.push(v)}};const o=new DianaWake({getWebSockets:()=>[peer]},f.env);const out=await(await o.fetch(new Request('https://wake/dispatch'))).json();assert.equal(out.reason,'cloud_direct_unavailable');assert.equal(peer.sent.length,0);assert.ok(f.state.get('diana_round_alarm:chat'))});
@@ -42,6 +40,27 @@ function chatsFetch(f, chats, seen = {}) {
 }
 const chat = (id, lastFrom, t = '2026-11-06T10:00:00+0000') => ({ id, updated_time: t, participants: { data: [{ id: 'u' + id, username: 'user' + id }] },
   messages: { data: [{ id: 'm' + id, created_time: t, from: { id: lastFrom === 'us' ? '17841466350261166' : 'u' + id, username: lastFrom === 'us' ? 'dasexperten' : 'user' + id } }] } });
+test('overnight scan queues incoming messages and leaves ordinary replies for answer hours', async t => {
+  const f = fixture(t); t.after(() => f.db.close());
+  t.mock.method(globalThis, 'fetch', chatsFetch(f, [chat('night', 'them')]));
+  const result = await detectDianaMessages(f.env, at(3));
+  assert.equal(result.inspected, 1);
+  assert.equal(result.night, true);
+  assert.equal(result.dispatched, false);
+  assert.equal(JSON.parse(f.state.get('diana_metadata_scan_ok')).inspected, 1);
+  assert.ok(f.state.get('diana_round_alarm:night'));
+  assert.equal(f.dispatched.length, 0);
+});
+test('a failed scan can be retried within the same three-minute slot', async t => {
+  const f = fixture(t); t.after(() => f.db.close());
+  let online = false;
+  t.mock.method(globalThis, 'fetch', (...args) => online ? f.fetch(...args) : new Response('', { status: 503 }));
+  assert.equal((await detectDianaMessages(f.env, at(12))).scan_errors, 1);
+  assert.equal(f.state.get('diana_metadata_scan_ok'), undefined);
+  online = true;
+  assert.equal((await detectDianaMessages(f.env, at(12, 1))).inspected, 3);
+  assert.equal((await detectDianaMessages(f.env, at(12, 2))).not_due, true);
+});
 test('scan looks at the newest 200 chats only, never deeper', async t => {
   const f = fixture(); t.after(() => f.db.close());
   const chats = Array.from({ length: 240 }, (_, i) => chat('c' + i, 'them'));

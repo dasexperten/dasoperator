@@ -1,4 +1,5 @@
 import registry from '../../scripts/erp-clock/schedules.json';
+import installedClockRegistry from '../../scripts/erp-clock/schedules-vps-17f196ac.json';
 import { parseCron, matches } from '../../api/src/lib/cron-expect';
 
 // Every enabled lane claims durable API or local ownership before business effects.
@@ -6,6 +7,8 @@ import { parseCron, matches } from '../../api/src/lib/cron-expect';
 type Schedule = { crons: string[]; gate?: string; execution?: string; transport?: string };
 const schedules: Record<string, Schedule> = registry;
 const parsed = new Map(Object.values(schedules).flatMap(schedule => schedule.crons).map(cron => [cron, parseCron(cron)]));
+const directCron = schedules['erp-ugc-direct']!.crons[0]!;
+const installedDirectCrons = new Map(installedClockRegistry['erp-ugc-direct'].crons.map(cron => [cron, parseCron(cron)]));
 export const MINUTE_CRON = '* * * * *';
 export type TriggerSource = 'cloudflare' | 'external_clock' | 'manual';
 export const minuteSlot = (time: number): number => Math.floor(time / 60_000) * 60_000;
@@ -53,8 +56,14 @@ export function currentHttpSchedule(worker: string, input: unknown, now: number)
   const provided = (input as { cron?: unknown }).cron;
   // Keep phase1 clients compatible, but do not infer an hourly/daily job from an
   // arbitrary request that forgot to name the configured cron.
-  const cron = provided === undefined && worker === 'erp-ugc-payouts' ? '*/10 * * * *'
-    : provided === undefined && worker === 'erp-ugc-direct' ? MINUTE_CRON : provided;
+  let cron = provided;
+  if (worker === 'erp-ugc-payouts' && cron === undefined) cron = '*/10 * * * *';
+  if (worker === 'erp-ugc-direct') {
+    const installed = typeof cron === 'string' ? installedDirectCrons.get(cron) : undefined;
+    if (cron === undefined || cron === MINUTE_CRON || (installed && matches(installed, new Date(scheduledTime)))) {
+      cron = directCron;
+    }
+  }
   if (typeof cron !== 'string' || !dueScheduledSlot(worker, cron, scheduledTime)) return null;
   return { scheduledTime, cron };
 }

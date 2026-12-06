@@ -91,9 +91,9 @@ test('first Wednesday idle receipt cannot stand in for a required actual rebuild
   assert.equal(r.missed, 1); assert.equal(r.verdict, 'red');
 });
 
-test('Direct metadata detector expects 400 three-minute ticks in the 06:00–02:00 Yerevan window (Owner 2026-11-12)', async t => {
+test('Direct inbox detector expects 480 three-minute ticks around the clock', async t => {
   const r = find(await guard(t, '2026-11-11T06:20:00Z', []), 'erp-ugc-direct');
-  assert.equal(r.expected, 400);
+  assert.equal(r.expected, 480);
 });
 
 test('online daily read-back returns the persisted report and receipt, not a health claim', async () => {

@@ -88,6 +88,18 @@ test('HTTP accepts only an integer timestamp for the current UTC minute', () => 
   }
 });
 
+test('installed Direct clock and new timer address the same three-minute slot', () => {
+  const worker = 'erp-ugc-direct';
+  const at = Date.parse('2026-12-06T08:03:00Z');
+  const overnight = Date.parse('2026-12-06T23:03:00Z');
+  const cron = '*/3 * * * *';
+  assert.deepEqual(currentHttpSchedule(worker, { scheduledTime: at, cron: '*/3 5-19 * * *' }, at),
+    { scheduledTime: at, cron });
+  assert.equal(currentHttpSchedule(worker, { scheduledTime: overnight, cron: '*/3 5-19 * * *' }, overnight), null);
+  assert.deepEqual(currentHttpSchedule(worker, { scheduledTime: overnight, cron }, overnight),
+    { scheduledTime: overnight, cron });
+});
+
 test('HTTP then CF and repeated HTTP execute once, preserve original source and slot', async t => {
   const f = fixture(t);
   assert.equal((await f.http()).status, 200);

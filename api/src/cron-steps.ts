@@ -39,14 +39,12 @@ export const STEPS: Record<string, Step> = {
     const collab = await syncCollabStatus(env).catch((e) => ({ error: e instanceof Error ? e.message : String(e) }));
     return JSON.stringify({ ...profiles, renames, collab });
   },
-  // Owner 2026-11-06: metadata detector only, fixed three-minute clock, 06:00?02:00 Yerevan.
-  // No message body, generation, image interpretation, reply or model client in ERP Direct.
+  // Owner 2026-12-06: check Direct every three minutes, including outside reply hours.
   'erp-ugc-direct': async (env) => {
-    const {directAnswerHours}=await import('./lib/diana-work-window.mjs');
-    // Owner 2026-11-29: at night only a pending Gold welcome goes out (the Owner's click is a trigger).
-    if(!directAnswerHours(Date.now())){const {dispatchDianaDirect}=await import('./lib/diana-direct-dispatch');return JSON.stringify({night:true,...(await dispatchDianaDirect(env))});}
     const { detectDianaMessages } = await import('./lib/diana-alarm');
-    return JSON.stringify(await detectDianaMessages(env));
+    const result = await detectDianaMessages(env);
+    if (result.scan_errors) throw new Error(`Instagram Direct scan incomplete (${result.inspected} dialogs)`);
+    return JSON.stringify(result);
   },
   // Konsol/content only. Creator profiles have their own erp-blogger-id timer.
   'erp-ugc-payouts': async (env) => {

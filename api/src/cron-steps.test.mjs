@@ -18,7 +18,6 @@ await build({ entryPoints: [fileURLToPath(new URL('./cron-steps.ts', import.meta
       export const cronPollPerfReports=()=>call('unused');
       export const runPromoRefillSweep=()=>call('refill');
       export const detectDianaMessages=()=>call('detect');
-      export const dispatchDianaDirect=()=>call('night_gold');
       export const startDailyVideoReminders=()=>call('video_batch');
       export const igDmWatch=()=>call('read'), igDmHasNew=()=>call('probe'), igDmReply=()=>call('reply');
       export const ingestCreatorPayouts=()=>call('intake');
@@ -55,12 +54,13 @@ test('Direct only detects metadata; it never reads bodies, calls a reply model o
   await assert.rejects(STEPS['erp-ugc-direct'](g.env), /metadata unavailable/);
   assert.deepEqual(g.calls, ['detect']);
 });
-// Owner 2026-11-29: outside Direct hours (06:00–02:00 Yerevan) the clock never scans; it only lets a
-// pending Gold welcome go out (the dispatcher itself sends nothing else at night).
-test('outside Direct hours the clock does not scan and only dispatches pending Gold welcomes', async t => {
-  const f=fixture(t,{night_gold:{dispatched:false,reason:'outside_direct_hours'}},null,Date.parse('2026-11-11T03:00:00+04:00'));
-  assert.deepEqual(JSON.parse(await STEPS['erp-ugc-direct'](f.env)),{night:true,dispatched:false,reason:'outside_direct_hours'});
-  assert.deepEqual(f.calls,['night_gold']);
+test('Direct scans overnight and a partial scan fails the timer run', async t => {
+  const overnight = Date.parse('2026-11-11T03:00:00+04:00');
+  const f = fixture(t, { detect: { night: true, inspected: 200, scan_errors: 0 } }, null, overnight);
+  assert.equal(JSON.parse(await STEPS['erp-ugc-direct'](f.env)).inspected, 200);
+  assert.deepEqual(f.calls, ['detect']);
+  const partial = fixture(t, { detect: { inspected: 25, scan_errors: 1 } }, null, overnight);
+  await assert.rejects(STEPS['erp-ugc-direct'](partial.env), /scan incomplete/);
 });
 test('payout timer reconciles existing payments without independently searching creator chats', async t => {
   const f = fixture(t); await STEPS['erp-ugc-payouts'](f.env);

@@ -1,15 +1,11 @@
 import type { Env } from '../types';
+import { directAnswerHours } from './diana-work-window.mjs';
 
 const GRAPH = 'https://graph.facebook.com/v21.0';
 const PAGE = '1697038263872226';
 const BRAND = '17841466350261166';
 export const ALARM_PREFIX = 'diana_round_alarm:';
 const DIANA_SCAN_PAGES = 8; // newest 200 chats, 25 per page
-
-export function dianaWindow(now: number): boolean {
-  const hour = new Date(now + 4 * 3600_000).getUTCHours();
-  return hour >= 6 || hour < 2;
-}
 
 async function graph(path: string, token: string): Promise<any> {
   const response = await fetch(GRAPH + path, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(20_000) });
@@ -19,8 +15,10 @@ async function graph(path: string, token: string): Promise<any> {
 
 // No message body, attachment, image, model, reply or business-state processing here.
 export async function detectDianaMessages(env: Env, now = Date.now()) {
-  if (!dianaWindow(now)) return { outside_window: true, detected: 0 };
+  const answerHours = directAnswerHours(now);
   const slot = Math.floor(now / 180_000);
+  const releaseSlot = () => env.DB.prepare("DELETE FROM crm_sync_state WHERE key='diana_metadata_tick_v2' AND value=?1")
+    .bind(String(slot)).run();
   const lease = await env.DB.prepare(`INSERT INTO crm_sync_state(key,value,updated_at) VALUES('diana_metadata_tick_v2',?1,?2)
     ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at WHERE CAST(crm_sync_state.value AS INTEGER)<?3`)
     .bind(String(slot), now, slot).run();
@@ -29,11 +27,14 @@ export async function detectDianaMessages(env: Env, now = Date.now()) {
   const lock = await env.DB.prepare(`INSERT INTO crm_sync_state(key,value,updated_at) VALUES('diana_metadata_scan',?1,?2)
     ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at WHERE crm_sync_state.updated_at<?3`)
     .bind(owner,Date.now(),Date.now()-180_000).run();
-  if (!lock.meta.changes) return { scan_running: true, detected: 0 };
+  if (!lock.meta.changes) {
+    await releaseSlot();
+    return { scan_running: true, detected: 0 };
+  }
   const scanStarted = Date.now();
-  let inspected = 0, detected = 0, errors = 0, early_dispatched = 0, ownershipLost = false;
-  const channel = env.DIANA_WAKE.get(env.DIANA_WAKE.idFromName('diana'));
+  let inspected = 0, detected = 0, scan_errors = 0, dispatchErrors = 0, early_dispatched = 0;
   const dispatch = async (eventId?: string) => {
+    const channel = env.DIANA_WAKE.get(env.DIANA_WAKE.idFromName('diana'));
     const response = await channel.fetch('https://wake.internal/dispatch', { method: 'POST',
       ...(eventId ? {headers: {'Content-Type':'application/json'}, body: JSON.stringify({priority_event_id:eventId})} : {}) });
     if (!response.ok) throw new Error('diana_dispatch_failed');
@@ -56,7 +57,8 @@ export async function detectDianaMessages(env: Env, now = Date.now()) {
     const renewed = await env.DB.prepare("UPDATE crm_sync_state SET updated_at=?1 WHERE key='diana_metadata_scan' AND value=?2").bind(Date.now(),owner).run();
     if (!renewed.meta.changes) throw new Error('metadata_scan_ownership_lost');
     const list = await graph(`/${PAGE}/conversations?platform=instagram&fields=id,updated_time,participants,messages.limit(3){id,created_time,from,message}&limit=25${after ? '&after=' + encodeURIComponent(after) : ''}`, page.access_token);
-    for (const conversation of list.data ?? []) {
+    if (!Array.isArray(list.data)) throw new Error('instagram_metadata_invalid_page');
+    for (const conversation of list.data) {
       inspected++;
       try {
         const newest = conversation.messages?.data?.[0];
@@ -80,14 +82,19 @@ export async function detectDianaMessages(env: Env, now = Date.now()) {
             if (raised.meta.changes) detected++;
             // Deliver each waiting chat as soon as its durable event exists, including
             // previously queued events. A busy or disconnected Diana leaves it pending.
-            try { if ((await dispatch(alarm.event_id)).dispatched) early_dispatched++; } catch { errors++; }
+            if (answerHours) {
+              try { if ((await dispatch(alarm.event_id)).dispatched) early_dispatched++; } catch { dispatchErrors++; }
+            }
           }
         }
-      } catch { errors++; }
+      } catch { scan_errors++; }
     }
     after = list.paging?.next ? String(list.paging?.cursors?.after ?? '') : '';
+    if (list.paging?.next && !after && pageNo + 1 < DIANA_SCAN_PAGES) {
+      throw new Error('instagram_metadata_missing_cursor');
+    }
     if (!after) break;
-    if (Date.now() - scanStarted >= 90_000 && pageNo + 1 < DIANA_SCAN_PAGES) { errors++; break; }
+    if (Date.now() - scanStarted >= 90_000 && pageNo + 1 < DIANA_SCAN_PAGES) { scan_errors++; break; }
   }
   // Preserve outstanding alarms even when conversations move beyond the scan window.
   // 2026-11-18 (e_zulia.20): an alarm that rang in the same seconds Diana closed that very message stayed
@@ -96,13 +103,26 @@ export async function detectDianaMessages(env: Env, now = Date.now()) {
     await env.DB.prepare(`DELETE FROM crm_sync_state WHERE key LIKE 'diana_round_alarm:%' AND json_valid(value)
       AND EXISTS (SELECT 1 FROM crm_sync_state d WHERE d.key='diana_message_done:'||json_extract(crm_sync_state.value,'$.cid')
         AND d.value=json_extract(crm_sync_state.value,'$.message_id'))`).run();
-  } catch { errors++; }
+  } catch { scan_errors++; }
 
   } catch {
-    errors++;
+    scan_errors++;
     await env.DB.prepare("DELETE FROM crm_sync_state WHERE key='diana_metadata_scan_cursor'").run();
   } // Existing durable signals still reach Diana; invalid cursors are retried from the newest page.
-  await env.DB.prepare("DELETE FROM crm_sync_state WHERE key='diana_metadata_scan' AND value=?1").bind(owner).run();
+  try {
+    if (scan_errors) await releaseSlot();
+    else await env.DB.prepare(`INSERT INTO crm_sync_state(key,value,updated_at) VALUES('diana_metadata_scan_ok',?1,?2)
+      ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at`)
+      .bind(JSON.stringify({ slot, inspected, detected }), Date.now()).run();
+  } finally {
+    await env.DB.prepare("DELETE FROM crm_sync_state WHERE key='diana_metadata_scan' AND value=?1").bind(owner).run();
+  }
+  const scanResult = { inspected, detected, scan_errors, errors: scan_errors + dispatchErrors, early_dispatched };
+  if (!answerHours) {
+    // The inbox is always checked. Overnight the existing dispatcher only permits Gold welcomes.
+    const { dispatchDianaDirect } = await import('./diana-direct-dispatch');
+    return { ...scanResult, night: true, ...(await dispatchDianaDirect(env, undefined, now)) };
+  }
   // Owner 2026-11-11: the Gold signal is part of UGC Direct. Every tick, a blogger newly
   // marked Gold (by any path) wakes Diana once for her personal Gold welcome.
   let gold_signals = 0;
@@ -200,7 +220,7 @@ export async function detectDianaMessages(env: Env, now = Date.now()) {
   try { const { runButtonWatch } = await import('./diana-button-watch.mjs'); buttons_missing = await runButtonWatch(env.DB, now); }
   catch { /* the watch never disturbs the message scan */ }
   const pushed = await dispatch();
-  return { inspected, detected, errors, early_dispatched, gold_signals, nudge_signals, payout_retries, payout_alerts, manual_transfers, delivery_closed, buttons_missing, ...pushed };
+  return { ...scanResult, gold_signals, nudge_signals, payout_retries, payout_alerts, manual_transfers, delivery_closed, buttons_missing, ...pushed };
 }
 
 // The 10:00 Yerevan batch opens reminders for this day; incoming messages and payout notices remain independent.

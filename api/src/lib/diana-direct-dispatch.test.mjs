@@ -65,6 +65,19 @@ test('one cloud invocation batches four distinct incoming conversations without 
  const f=fixture(t);for(let n=2;n<=5;n++){const id='m'+n;f.set('diana_round_alarm:chat'+n,{cid:'chat'+n,message_id:id,event_id:'message:'+id,handle:'creator'+n,at:new Date(at-n*1000).toISOString()});}
  const out=await dispatchDianaDirect(f.env,undefined,at);assert.equal(out.dispatched,true);assert.equal(out.event_ids.length,4);assert.equal(f.created.length,1);assert.equal(f.created[0].params.events.length,4);assert.equal(new Set(f.created[0].params.events.map(e=>e.cid)).size,4);assert.ok(f.created[0].params.events.every(e=>!('text' in e)));
 });
+test('the single-session native runner takes a conversation without dropping the rest of the queue',async t=>{
+ const f=fixture(t);
+ f.env.DIANA_NATIVE_CODEX_ACTIVE='enabled';
+ f.set('diana_round_alarm:priority',{cid:'cart-chat',message_id:'m2',event_id:'message:m2',at:new Date(at-1000).toISOString(),pay:true});
+ const first=await dispatchDianaDirect(f.env,undefined,at);
+ assert.deepEqual(first.event_ids,['message:m2']);
+ assert.equal(f.created[0].params.events.length,1);
+ assert.ok(f.sql.prepare("SELECT 1 FROM crm_sync_state WHERE key='diana_round_alarm:chat'").get());
+ f.sql.prepare("DELETE FROM crm_sync_state WHERE key='diana_round_alarm:priority'").run();
+ f.env.DIANA_DIRECT.get=async()=>({status:async()=>({status:'complete'})});
+ const next=await dispatchDianaDirect(f.env,undefined,at+181000);
+ assert.deepEqual(next.event_ids,['message:m1']);
+});
 test('terminal batch without receipts flags each unresolved signal for review',async t=>{
  const f=fixture(t);f.set('diana_round_alarm:second',{cid:'second',message_id:'m2',event_id:'message:m2',at:new Date(at).toISOString()});await dispatchDianaDirect(f.env,undefined,at);f.env.DIANA_DIRECT.get=async()=>({status:async()=>({status:'errored'})});await dispatchDianaDirect(f.env,undefined,at+181000);
  for(const id of ['message:m1','message:m2']){const row=f.sql.prepare('SELECT value FROM crm_sync_state WHERE key=?').get('diana_direct_event:'+id);assert.equal(JSON.parse(row.value).status,'needs_review');}assert.equal(f.created.length,1);

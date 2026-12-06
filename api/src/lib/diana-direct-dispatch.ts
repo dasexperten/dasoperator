@@ -42,6 +42,10 @@ export async function dispatchDianaDirect(env:Env,priorityEventId?:string,now=Da
   typeof e.message_id==='string' && e.event_id==='message:'+e.message_id && String(e.queue_key).startsWith('diana_round_alarm:'));
  if(night){pending=pending.filter((e:any)=>e.task==='gold_welcome'&&gold(e));if(!pending.length)return {dispatched:false,reason:'outside_direct_hours'};}
  pending.sort((a:any,b:any)=>Number(notice(b))-Number(notice(a))||Number(!!b.pay)-Number(!!a.pay)||Number(choice(b))-Number(choice(a))||Number(gold(b))-Number(gold(a))||Number(b.event_id===priorityEventId&&!!priorityEventId)-Number(a.event_id===priorityEventId&&!!priorityEventId)||Date.parse(b.at??0)-Date.parse(a.at??0));
+ // The native subscription runner accepts one operation at a time. The workflow
+ // handles its conversations in parallel, so give it one when that runner is active.
+ // Releasing the workflow lock wakes the remaining durable queue immediately.
+ const batchSize=env.DIANA_NATIVE_CODEX_ACTIVE==='enabled'?1:4;
  const ready:{item:any;attempt:number;revisit?:boolean;look:number;stateUpdatedAt:number}[]=[];let earliest=Infinity;
  for(const item of pending){
   let nextAttempt=1;
@@ -76,7 +80,7 @@ export async function dispatchDianaDirect(env:Env,priorityEventId?:string,now=Da
     nextAttempt=Number(state.attempt??1)+1;
    }
   }
-  ready.push({item,attempt:nextAttempt,revisit,look,stateUpdatedAt:row?.updated_at??0});if(ready.length>=4)break;
+  ready.push({item,attempt:nextAttempt,revisit,look,stateUpdatedAt:row?.updated_at??0});if(ready.length>=batchSize)break;
  }
  if(!ready.length)return Number.isFinite(earliest)?{dispatched:false,reason:'media_retry_waiting',retry_at:earliest}:{dispatched:false,reason:'no_direct_signal_ready'};
  // The attempt counter may restart after a review. A persisted outcome is a

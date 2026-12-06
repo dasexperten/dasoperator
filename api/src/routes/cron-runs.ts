@@ -78,12 +78,19 @@ route.get('/guard', async (c) => {
   const hours = Math.min(Math.max(Number(c.req.query('hours') ?? 24), 1), 168);
   const to = new Date(Date.now() - 20 * 60_000); // runs need time to finish
   const from = new Date(to.getTime() - hours * 3600_000);
-  const { results } = await c.env.DB.prepare(
+  const [{ results }, directReplies] = await Promise.all([c.env.DB.prepare(
     `SELECT worker, cron, started_at, finished_at, ok, dry_run, note, error FROM erp_cron_runs
       WHERE started_at >= ? ORDER BY id`,
   ).bind(new Date(from.getTime() - 7 * 86400_000).toISOString()).all<{
     worker: string; cron: string; started_at: string; finished_at: string | null; ok: number; dry_run: number; note: string | null; error: string | null;
-  }>();
+  }>(), c.env.DB.prepare(
+    `SELECT COUNT(*) AS failed
+       FROM crm_sync_state alarm
+       JOIN crm_sync_state outcome ON outcome.key = 'diana_direct_event:' ||
+         json_extract(CASE WHEN json_valid(alarm.value) THEN alarm.value ELSE '{}' END, '$.event_id')
+      WHERE alarm.key LIKE 'diana_round_alarm:%'
+        AND json_extract(CASE WHEN json_valid(outcome.value) THEN outcome.value ELSE '{}' END, '$.reason') = 'direct_execution_failed'`,
+  ).first<{ failed: number }>().catch(() => null)]);
   const born = BORN as Record<string, string>;
   const seen = new Set<string>();
   const lastOk = new Map<string, string>();
@@ -110,10 +117,10 @@ route.get('/guard', async (c) => {
     const failed = rows.filter((r) => !r.ok && r.finished_at).length;
     const transport_missed = Math.max(0, transport_expected - ran);
     const missed = Math.max(0, expected - (businessGate(worker) ? work_ok + failed + dry : ran));
-    const lastError = [...rows].reverse().find((r) => !r.ok && r.finished_at)?.error ?? null;
+    let lastError = [...rows].reverse().find((r) => !r.ok && r.finished_at)?.error ?? null;
     const lastFail = [...rows].reverse().find((r) => !r.ok && r.finished_at)?.started_at ?? '';
     // A failure followed by a later good run (a manual one counts) is a recovery, not an open fault.
-    const recovered = failed > 0 && (lastOk.get(worker) ?? '') > lastFail;
+    let recovered = failed > 0 && (lastOk.get(worker) ?? '') > lastFail;
     let verdict: Verdict = 'green';
     if (!seen.has(worker)) verdict = expected > 0 ? 'red' : 'quiet';
     else if (recovered && missed <= Math.max(1, Math.floor(expected * 0.05))) verdict = 'yellow';
@@ -122,6 +129,13 @@ route.get('/guard', async (c) => {
     else if (missed > Math.max(1, Math.floor(expected * 0.05))) verdict = 'red';
     else if (dry > 0 || missed > 0 || skipped > 0) verdict = 'yellow';
     else if (expected === 0) verdict = 'quiet';
+    if (worker === 'erp-ugc-direct' && (!directReplies || directReplies.failed > 0)) {
+      verdict = 'red';
+      recovered = false;
+      lastError = directReplies
+        ? `Ошибка обработки входящих Instagram в диалогах: ${directReplies.failed}`
+        : 'Не удалось проверить ошибки обработки входящих Instagram';
+    }
     return { worker, crons, expected, transport_expected, ran, ok, journal_ok, work_ok, idle, failed, dry, skipped, missed, transport_missed, recovered, last_ok: lastOk.get(worker) ?? null, last_error: lastError, verdict };
   });
   const count = (v: Verdict) => workers.filter((w) => w.verdict === v).length;

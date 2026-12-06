@@ -11,9 +11,13 @@ await build({ entryPoints: [fileURLToPath(new URL('./cron-runs.ts', import.meta.
   platform: 'node', format: 'esm', outfile: join(dir, 'route.mjs') });
 const { default: route } = await import(pathToFileURL(join(dir, 'route.mjs')));
 test.after(() => rmSync(dir, { recursive: true, force: true }));
-async function guard(t, at, rows = []) {
+async function guard(t, at, rows = [], directFailures = 0) {
   t.mock.method(Date, 'now', () => Date.parse(at));
-  const DB = { prepare() { return { bind() { return this; }, async all() { return { results: rows }; } }; } };
+  const DB = { prepare() { return {
+    bind() { return this; },
+    async all() { return { results: rows }; },
+    async first() { if (directFailures === null) throw Error('Unavailable'); return { failed: directFailures }; },
+  }; } };
   const r = await route.request('/guard?hours=24', {}, { DB });
   assert.equal(r.status, 200);
   return (await r.json()).result.workers;
@@ -94,6 +98,21 @@ test('first Wednesday idle receipt cannot stand in for a required actual rebuild
 test('Direct inbox detector expects 480 three-minute ticks around the clock', async t => {
   const r = find(await guard(t, '2026-11-11T06:20:00Z', []), 'erp-ugc-direct');
   assert.equal(r.expected, 480);
+});
+
+test('a healthy Instagram timer cannot mask failed or unverified reply processing', async t => {
+  const name = 'erp-ugc-direct';
+  const now = '2026-11-11T06:20:00Z';
+  const start = Date.parse('2026-11-10T06:00:00Z');
+  const rows = Array.from({ length: 480 }, (_, i) => receipt(name, new Date(start + i * 180_000).toISOString()));
+  assert.equal(find(await guard(t, now, rows), name).verdict, 'green');
+  const failed = find(await guard(t, now, rows, 27), name);
+  assert.equal(failed.verdict, 'red');
+  assert.equal(failed.recovered, false);
+  assert.match(failed.last_error, /Instagram.*27/);
+  const unverified = find(await guard(t, now, rows, null), name);
+  assert.equal(unverified.verdict, 'red');
+  assert.match(unverified.last_error, /Не удалось проверить/);
 });
 
 test('online daily read-back returns the persisted report and receipt, not a health claim', async () => {

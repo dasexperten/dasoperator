@@ -16,10 +16,19 @@ export async function dispatchDianaDirect(env:Env,priorityEventId?:string,now=Da
   try{status=String((await(await env.DIANA_DIRECT.get(active.value)).status()).status);}catch{return {dispatched:false,reason:'workflow_status_unknown'};}
   if(!['complete','errored','terminated'].includes(status))return {dispatched:false,reason:'diana_cloud_working'};
   const mapping=await env.DB.prepare('SELECT value FROM crm_sync_state WHERE key=?1').bind('diana_direct_instance:'+active.value).first<{value:string}>();
-  let eventIds:string[];try{const m=JSON.parse(mapping?.value??'null');eventIds=Array.isArray(m?.event_ids)?m.event_ids:m?.event_id?[m.event_id]:[];}catch{return {dispatched:false,reason:'workflow_mapping_missing'};}
+  let eventIds:string[],createdAt:number;
+  try{
+   const m=JSON.parse(mapping?.value??'null');
+   eventIds=Array.isArray(m?.event_ids)?m.event_ids:m?.event_id?[m.event_id]:[];
+   createdAt=Number(m?.created_at)||0;
+  }catch{return {dispatched:false,reason:'workflow_mapping_missing'};}
   if(!eventIds.length||eventIds.some(id=>typeof id!=='string'))return {dispatched:false,reason:'workflow_mapping_missing'};
-  for(const eventId of eventIds)await env.DB.prepare('INSERT OR IGNORE INTO crm_sync_state(key,value,updated_at) VALUES(?1,?2,?3)')
-   .bind('diana_direct_event:'+eventId,JSON.stringify({status:'needs_review',reason:'terminal_workflow_without_verified_receipt',review_owner:'diana-helios',review_since_ms:now}),now).run();
+  for(const eventId of eventIds)await env.DB.prepare(`INSERT INTO crm_sync_state(key,value,updated_at) VALUES(?1,?2,?3)
+   ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at
+   WHERE crm_sync_state.updated_at<=?4 AND json_valid(crm_sync_state.value)
+     AND json_extract(crm_sync_state.value,'$.reason') IN ('direct_execution_failed','original_attachment_unavailable','original_image_unreadable')
+     AND json_extract(crm_sync_state.value,'$.status') IN ('pending','needs_review')`)
+   .bind('diana_direct_event:'+eventId,JSON.stringify({status:'needs_review',reason:'terminal_workflow_without_verified_receipt',review_owner:'diana-helios',review_since_ms:now}),now,createdAt).run();
   await releaseDianaCloud(env,{kind:'direct',id:active.value});
   await env.DB.prepare("DELETE FROM crm_sync_state WHERE key='diana_direct_active' AND value=?1").bind(active.value).run();
  }
@@ -33,10 +42,11 @@ export async function dispatchDianaDirect(env:Env,priorityEventId?:string,now=Da
   typeof e.message_id==='string' && e.event_id==='message:'+e.message_id && String(e.queue_key).startsWith('diana_round_alarm:'));
  if(night){pending=pending.filter((e:any)=>e.task==='gold_welcome'&&gold(e));if(!pending.length)return {dispatched:false,reason:'outside_direct_hours'};}
  pending.sort((a:any,b:any)=>Number(notice(b))-Number(notice(a))||Number(!!b.pay)-Number(!!a.pay)||Number(choice(b))-Number(choice(a))||Number(gold(b))-Number(gold(a))||Number(b.event_id===priorityEventId&&!!priorityEventId)-Number(a.event_id===priorityEventId&&!!priorityEventId)||Date.parse(b.at??0)-Date.parse(a.at??0));
- const ready:{item:any;attempt:number;revisit?:boolean;look?:number}[]=[];let earliest=Infinity;
+ const ready:{item:any;attempt:number;revisit?:boolean;look:number;stateUpdatedAt:number}[]=[];let earliest=Infinity;
  for(const item of pending){
   let nextAttempt=1;
-  const row=await env.DB.prepare('SELECT value FROM crm_sync_state WHERE key=?1').bind('diana_direct_event:'+item.event_id).first<{value:string}>();
+  const row=await env.DB.prepare('SELECT value,updated_at FROM crm_sync_state WHERE key=?1')
+   .bind('diana_direct_event:'+item.event_id).first<{value:string;updated_at:number}>();
   let state:any=null;try{state=row?JSON.parse(row.value):null;}catch{continue;}
   let revisit=false,look=0;
   if(state){
@@ -65,10 +75,13 @@ export async function dispatchDianaDirect(env:Env,priorityEventId?:string,now=Da
     nextAttempt=Number(state.attempt??1)+1;
    }
   }
-  ready.push({item,attempt:nextAttempt,revisit,look});if(ready.length>=4)break;
+  ready.push({item,attempt:nextAttempt,revisit,look,stateUpdatedAt:row?.updated_at??0});if(ready.length>=4)break;
  }
  if(!ready.length)return Number.isFinite(earliest)?{dispatched:false,reason:'media_retry_waiting',retry_at:earliest}:{dispatched:false,reason:'no_direct_signal_ready'};
- const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(ready.map(({item,attempt,look})=>look?[item.event_id,attempt,look]:[item.event_id,attempt]))));
+ // The attempt counter may restart after a review. A persisted outcome is a
+ // new attempt even when its counters match a previously finished workflow.
+ const versions=ready.map(({item,attempt,look,stateUpdatedAt})=>[item.event_id,attempt,look,stateUpdatedAt]);
+ const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(versions)));
  const id='direct-'+[...new Uint8Array(digest)].map(v=>v.toString(16).padStart(2,'0')).join('');
  const owner={kind:'direct' as const,id};
  if(!await reserveDianaCloud(env,owner))return {dispatched:false,reason:'diana_cloud_locked'};

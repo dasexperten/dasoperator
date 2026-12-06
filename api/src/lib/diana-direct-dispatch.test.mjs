@@ -10,7 +10,7 @@ function fixture(t){
  const sql=new DatabaseSync(':memory:');t.after(()=>sql.close());sql.exec('CREATE TABLE crm_sync_state(key TEXT PRIMARY KEY,value TEXT,updated_at INTEGER)');
  const DB={prepare(q){let v=[];const p={bind(...args){v=args;return p;},async first(){return sql.prepare(q).get(...v)??null},async all(){return {results:sql.prepare(q).all(...v)}},async run(){return {meta:{changes:Number(sql.prepare(q).run(...v).changes)}}}};return p;}};
  const created=[];const env={DB,DIANA_DIRECT:{async create(input){created.push(input)}}};
- const set=(key,value)=>sql.prepare('INSERT OR REPLACE INTO crm_sync_state VALUES(?,?,?)').run(key,JSON.stringify(value),at);
+ const set=(key,value,updatedAt=at)=>sql.prepare('INSERT OR REPLACE INTO crm_sync_state VALUES(?,?,?)').run(key,JSON.stringify(value),updatedAt);
  const signal={cid:'chat',message_id:'m1',event_id:'message:m1',handle:'creator',at:new Date(at).toISOString(),reason:'new_message'};
  set('diana_round_alarm:chat',signal);return {env,sql,set,signal,created};
 }
@@ -33,6 +33,26 @@ test('terminal workflow without receipt is held for review and releases only its
 test('unreachable workflow never releases an uncertain lock by age alone',async t=>{
  const f=fixture(t);await dispatchDianaDirect(f.env,undefined,at);f.env.DIANA_DIRECT.get=async()=>{throw Error('unavailable')};
  assert.equal((await dispatchDianaDirect(f.env,undefined,at+181000)).reason,'workflow_status_unknown');assert.equal(f.created.length,1);
+});
+test('an event with a newer outcome gets a new instance even when the attempt counter repeats',async t=>{
+ const f=fixture(t),key='diana_direct_event:message:m1';
+ const state={status:'pending',reason:'direct_execution_failed',attempt:1};
+ f.set(key,state);
+ assert.equal((await dispatchDianaDirect(f.env,undefined,at)).dispatched,true);
+ f.set(key,state,at+1000);
+ f.env.DIANA_DIRECT.get=async()=>({status:async()=>({status:'complete'})});
+ assert.equal((await dispatchDianaDirect(f.env,undefined,at+181000)).dispatched,true);
+ assert.equal(f.created[0].params.events[0].attempt,f.created[1].params.events[0].attempt);
+ assert.notEqual(f.created[0].id,f.created[1].id);
+});
+test('an ended retry that wrote no newer outcome is parked instead of reopening the same instance',async t=>{
+ const f=fixture(t),key='diana_direct_event:message:m1';
+ f.set(key,{status:'pending',reason:'direct_execution_failed',attempt:1},at-1000);
+ await dispatchDianaDirect(f.env,undefined,at);
+ f.env.DIANA_DIRECT.get=async()=>({status:async()=>({status:'errored'})});
+ assert.equal((await dispatchDianaDirect(f.env,undefined,at+181000)).reason,'media_retry_waiting');
+ assert.equal(f.created.length,1);
+ assert.equal(JSON.parse(f.sql.prepare('SELECT value FROM crm_sync_state WHERE key=?').get(key).value).reason,'terminal_workflow_without_verified_receipt');
 });
 test('one cloud invocation batches four distinct incoming conversations without message content',async t=>{
  const f=fixture(t);for(let n=2;n<=5;n++){const id='m'+n;f.set('diana_round_alarm:chat'+n,{cid:'chat'+n,message_id:id,event_id:'message:'+id,handle:'creator'+n,at:new Date(at-n*1000).toISOString()});}

@@ -1,0 +1,3 @@
+*.test.mjs
+node_modules
+.wrangler

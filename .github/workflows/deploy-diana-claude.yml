@@ -1,0 +1,42 @@
+name: Deploy Diana Claude runner
+# Owner 2026-12-06: Diana Direct uses Claude Sonnet through the official Claude Code CLI on the
+# Claude subscription. The token and ingress key are Worker secrets set once; deploys keep them.
+
+on:
+  workflow_dispatch: {}
+  push:
+    branches: [main]
+    paths: ['api/diana-native-claude/**']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: diana-native-claude
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Test the private runner offline
+        working-directory: api/diana-native-claude
+        run: node --test *.test.mjs
+      - name: Deploy the private Worker and container image
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_SUBSCRIPTION_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: 081ddb85cb399ad62a70210328d744fc
+          WRANGLER_SEND_METRICS: 'false'
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/main
+          git fetch --no-tags origin refs/heads/main
+          test "$(git rev-parse HEAD)" = "$(git rev-parse FETCH_HEAD)"
+          git diff --quiet HEAD --
+          test -n "$CLOUDFLARE_API_TOKEN"
+          npx --yes wrangler@4.164.0 deploy --config api/diana-native-claude/wrangler.jsonc --keep-vars

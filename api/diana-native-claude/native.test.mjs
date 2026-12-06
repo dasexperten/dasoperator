@@ -1,0 +1,112 @@
+import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
+import { PassThrough } from 'node:stream';
+import test from 'node:test';
+import { completedAnswer, createClaudeInference, hostEnvironment, prepare, verifySubscriptionLogin } from './native.mjs';
+
+const TOKEN = 'sk-ant-oat01-fixture-subscription-token-261206';
+const RED = 'iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAeUlEQVR4nO3PQQkAMAzAwIqof2UTMxF7HINABFzm7H7dcEEDWtCAFjSgBQ1oQQNa0IAWNKAFDWhBA1rQgBY0oAUNaEEDWtCAFjSgBQ1oQQNa0IAWNKAFDWhBA1rQgBY0oAUNaEEDWtCAFjSgBQ1oQQNa0IAWNKAFj12qxUDxeFqrFAAAAABJRU5ErkJggg==';
+const init = (over = {}) => JSON.stringify({type: 'system', subtype: 'init', model: 'claude-sonnet-5-5', apiKeySource: 'none', ...over});
+const result = (over = {}) => JSON.stringify({type: 'result', subtype: 'success', is_error: false, result: 'OK', ...over});
+
+function fakeSpawn(script) {
+  const calls = [];
+  const start = (binary, args, options) => {
+    const child = new EventEmitter();
+    child.stdin = new PassThrough();
+    child.stdout = new PassThrough();
+    child.kill = () => {};
+    let input = '';
+    child.stdin.on('data', chunk => { input += chunk; });
+    child.stdin.on('finish', () => {
+      const call = {binary, args, options, input};
+      calls.push(call);
+      const {code = 0, out = ''} = script(call);
+      child.stdout.end(out);
+      setImmediate(() => child.emit('close', code));
+    });
+    return child;
+  };
+  return {start, calls};
+}
+
+test('system messages become the system prompt; images travel as image blocks', () => {
+  const task = prepare({requestId: 'r1', operation: 'image', messages: [
+    {role: 'system', content: 'Rules of Diana.'},
+    {role: 'user', content: 'What colour?', images: [{mediaType: 'image/png', data: RED, label: 'cart'}]},
+  ]});
+  assert.match(task.systemText, /Rules of Diana\./);
+  const turn = JSON.parse(task.input);
+  assert.equal(turn.type, 'user');
+  const [text, label, image] = turn.message.content;
+  assert.match(text.text, /What colour\?/);
+  assert.doesNotMatch(text.text, /Rules of Diana/);
+  assert.equal(label.text, 'Attachment 1: cart');
+  assert.deepEqual(image.source, {type: 'base64', media_type: 'image/png', data: RED});
+});
+
+test('bad input is refused before the CLI starts', () => {
+  assert.throws(() => prepare({requestId: '', operation: 'reply', messages: [{role: 'user', content: 'x'}]}), /request_id/);
+  assert.throws(() => prepare({requestId: 'a', operation: 'send', messages: [{role: 'user', content: 'x'}]}), /operation/);
+  assert.throws(() => prepare({requestId: 'a', operation: 'image', messages: [{role: 'user', content: 'x', images: [{mediaType: 'image/png', data: 'AAAA'}]}]}), /image/);
+  assert.throws(() => prepare({requestId: 'a', operation: 'reply', messages: [{role: 'user', content: 'x'}], schema: {type: 'object', properties: {a: {type: 'string'}}, required: ['a']}}), /schema/);
+});
+
+test('only the subscription token reaches the CLI environment', () => {
+  process.env.ANTHROPIC_API_KEY = 'must-not-pass';
+  process.env.ANTHROPIC_BASE_URL = 'https://elsewhere.invalid';
+  const env = hostEnvironment({home: '/tmp/h', token: TOKEN});
+  delete process.env.ANTHROPIC_API_KEY;
+  delete process.env.ANTHROPIC_BASE_URL;
+  assert.equal(env.CLAUDE_CODE_OAUTH_TOKEN, TOKEN);
+  assert.equal(env.ANTHROPIC_API_KEY, undefined);
+  assert.equal(env.ANTHROPIC_BASE_URL, undefined);
+  assert.equal(env.HOME, '/tmp/h');
+});
+
+test('the answer is accepted only from Sonnet on the subscription, with no outside tool', () => {
+  assert.deepEqual(completedAnswer([init(), result()].join('\n'), {schema: false}), {text: 'OK', model: 'claude-sonnet-5-5'});
+  assert.throws(() => completedAnswer([init({apiKeySource: 'ANTHROPIC_API_KEY'}), result()].join('\n'), {schema: false}), /subscription_required/);
+  assert.throws(() => completedAnswer([init({model: 'claude-opus-5-5'}), result()].join('\n'), {schema: false}), /unexpected_model/);
+  const tool = JSON.stringify({type: 'assistant', message: {content: [{type: 'tool_use', name: 'Bash', input: {}}]}});
+  assert.throws(() => completedAnswer([init(), tool, result()].join('\n'), {schema: false}), /unexpected_tool/);
+  assert.throws(() => completedAnswer([init(), result({is_error: true, subtype: 'error_during_execution', result: 'Claude usage limit reached'})].join('\n'), {schema: false}), /subscription_limit/);
+  assert.throws(() => completedAnswer(init(), {schema: false}), /incomplete/);
+  const structured = completedAnswer([init(), result({structured_output: {color: 'red'}})].join('\n'), {schema: true});
+  assert.equal(structured.text, '{"color":"red"}');
+});
+
+test('login check demands the subscription token, not an API key', async () => {
+  const ok = fakeSpawn(() => ({out: JSON.stringify({loggedIn: true, authMethod: 'oauth_token', apiProvider: 'firstParty'})}));
+  await verifySubscriptionLogin({token: TOKEN, start: ok.start});
+  assert.deepEqual(ok.calls[0].args, ['auth', 'status', '--json']);
+  const key = fakeSpawn(() => ({out: JSON.stringify({loggedIn: true, authMethod: 'api_key', apiProvider: 'firstParty'})}));
+  await assert.rejects(verifySubscriptionLogin({token: TOKEN, start: key.start}), /subscription_required/);
+  await assert.rejects(verifySubscriptionLogin({token: 'sk-ant-api03-x', start: ok.start}), /subscription_required/);
+});
+
+test('one inference runs the CLI with no tools and returns a subscription receipt', async () => {
+  const fake = fakeSpawn(() => ({out: [init(), result({structured_output: {action: 'reply'}})].join('\n')}));
+  const infer = createClaudeInference({token: TOKEN, start: fake.start});
+  const out = await infer({requestId: 'r9', operation: 'reply', messages: [{role: 'system', content: 's'}, {role: 'user', content: 'u'}],
+    schema: {type: 'object', properties: {action: {type: 'string'}}, required: ['action'], additionalProperties: false}});
+  assert.deepEqual(out.receipt, {transport: 'claude-code-native', auth: 'subscription', model: 'claude-sonnet-5-5', requestId: 'r9', operation: 'reply'});
+  assert.equal(out.text, '{"action":"reply"}');
+  const {args, options} = fake.calls[0];
+  assert.deepEqual(args.slice(0, 5), ['-p', '--model', 'sonnet', '--tools', '']);
+  assert.ok(args.includes('--strict-mcp-config') && args.includes('--no-session-persistence') && args.includes('--json-schema'));
+  assert.equal(options.env.CLAUDE_CODE_OAUTH_TOKEN, TOKEN);
+  const wrong = fakeSpawn(() => ({out: [init(), result({structured_output: {action: 7}})].join('\n')}));
+  await assert.rejects(createClaudeInference({token: TOKEN, start: wrong.start})({requestId: 'r', operation: 'reply', messages: [{role: 'user', content: 'u'}],
+    schema: {type: 'object', properties: {action: {type: 'string'}}, required: ['action'], additionalProperties: false}}), /schema_mismatch/);
+});
+
+// Real check against the official CLI. Runs only where a subscription token is provided.
+test('live: Sonnet reads the red image through the subscription', {skip: !process.env.DIANA_LIVE_CLAUDE_TOKEN}, async () => {
+  const infer = createClaudeInference({token: process.env.DIANA_LIVE_CLAUDE_TOKEN});
+  const out = await infer({requestId: 'live-1', operation: 'image', messages: [{role: 'user', content: 'Name the single color of the image in English using one word.', images: [{mediaType: 'image/png', data: RED}]}],
+    schema: {type: 'object', properties: {color: {type: 'string'}}, required: ['color'], additionalProperties: false}});
+  assert.match(JSON.parse(out.text).color, /red/i);
+  assert.equal(out.receipt.auth, 'subscription');
+  assert.match(out.receipt.model, /^claude-sonnet-/);
+});

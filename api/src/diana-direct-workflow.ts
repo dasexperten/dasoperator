@@ -51,7 +51,8 @@ export class DianaDirectWorkflow extends WorkflowEntrypoint<Env,DianaDirectPaylo
    return await step.do('read-decide-and-verify',{retries:{limit:0,delay:'10 seconds'},timeout:'30 minutes'},async()=>{
     const processOne=async(signal:DianaDirectSignal)=>{
     try{
-     const infer=(messages:any,options:any={})=>directThink(this.env,options.model==='gpt-6.1-terra'?'reply':options.model==='gpt-6-luna'?'image':'context')(messages,options);
+     const transport = this.env.DIANA_OPENAI_ENABLED === '1' ? 'openai_responses' : 'organization_subscription';
+     const infer=(messages:any,options:any={})=>directThink(this.env,options.model==='gpt-6.1-terra'?'reply':options.model==='gpt-6-luna'?'image':'context',{transport})(messages,options);
      if(signal.task&&(NOTICE_TASKS.has(signal.task)||signal.task===OWNER_CHOICE_TASK||signal.task===GOLD_TASK||signal.task===NUDGE_TASK)){
       if(signal.dryRun)return {status:'preview',reason:'task_preview_no_send'};
       const run=signal.task===OWNER_CHOICE_TASK?runOwnerChoice:signal.task===GOLD_TASK?runGoldWelcome:signal.task===NUDGE_TASK?runLeadNudge:runPayoutNotice;

@@ -2,7 +2,13 @@
 // the result is unknown; its original Meta receipt is the only completion proof.
 const PAGE='1697038263872226', BRAND='17841466350261166';
 const ROOT='https://graph.facebook.com/v21.0/';
+const STANDARD_WINDOW_MS=24*60*60*1000;
 const keyFor=(cid,messageId)=>`diana_direct_delivery:${cid}:${messageId}`;
+
+export function standardReplyWindowOpen(incomingAt,now=Date.now()){
+  const timestamp=typeof incomingAt==='number'?incomingAt:Date.parse(String(incomingAt??''));
+  return Number.isFinite(timestamp)&&now-timestamp<STANDARD_WINDOW_MS;
+}
 
 export async function deliverDirectReply({db,conversationId,messageId,recipientId,text,token,fetchImpl=fetch,now=Date.now(),followTexts=[],images=[]}) {
   if(!db||!conversationId||!messageId||!recipientId||!token||typeof text!=='string'||!text.trim())throw Error('direct_delivery_invalid');
@@ -15,7 +21,11 @@ export async function deliverDirectReply({db,conversationId,messageId,recipientI
   const latest=await get(`${encodeURIComponent(conversationId)}/messages?fields=id,from,created_time&limit=1`,page.access_token);
   const original=latest?.data?.[0];
   if(String(original?.id??'')!==String(messageId)||String(original?.from?.id??'')!==String(recipientId)||[PAGE,BRAND].includes(String(original?.from?.id??'')))return {status:'superseded'};
-  if(!Number.isFinite(Date.parse(String(original.created_time??''))))throw Error('direct_original_time_missing');
+  const originalAt=Date.parse(String(original.created_time??''));
+  if(!Number.isFinite(originalAt))throw Error('direct_original_time_missing');
+  // The latest message does not establish entry through an eligible messaging ad.
+  // Meta reserves HUMAN_AGENT for manual replies, so an expired event needs review.
+  if(!standardReplyWindowOpen(originalAt,now))return {status:'outside_window'};
   // Historical delivery plans can contain a send in flight or already sent.
   // Check their metadata without loading or copying their message content.
   const legacy=await db.prepare(`SELECT 1 AS present FROM crm_sync_state WHERE key LIKE 'ig_reply_delivery:%' AND json_valid(value)
@@ -35,13 +45,10 @@ export async function deliverDirectReply({db,conversationId,messageId,recipientI
         .bind(key,JSON.stringify({status:'superseded',conversation_id:conversationId,incoming_id:messageId,at:now}),Date.now()).run();
       return {status:'superseded'};
     }
-    const post=extra=>fetchImpl(ROOT+`${PAGE}/messages`,{method:'POST',headers:{...headers,authorization:`Bearer ${page.access_token}`,'content-type':'application/json'},
-      body:JSON.stringify({recipient:{id:String(recipientId)},message:{text},...extra}),signal:AbortSignal.timeout(20000)});
-    let response=await post({messaging_type:'RESPONSE'});
-    let payload=await response.json().catch(()=>null);
-    // Owner 2026-11-11: no chat stays unanswered. Past Instagram's 24-hour window a
-    // human-agent tagged reply is allowed for 7 days; Meta itself refuses beyond that.
-    if(!response.ok&&[400,403].includes(response.status)){response=await post({messaging_type:'MESSAGE_TAG',tag:'HUMAN_AGENT'});payload=await response.json().catch(()=>null);}
+    const post=(message,timeout)=>fetchImpl(ROOT+`${PAGE}/messages`,{method:'POST',headers:{...headers,authorization:`Bearer ${page.access_token}`,'content-type':'application/json'},
+      body:JSON.stringify({recipient:{id:String(recipientId)},message,messaging_type:'RESPONSE'}),signal:AbortSignal.timeout(timeout)});
+    const response=await post({text},20000);
+    const payload=await response.json().catch(()=>null);
     if(!response.ok||!payload?.message_id)throw Error('direct_delivery_unconfirmed');
     outgoing=String(payload.message_id);
     const proof=await get(`${encodeURIComponent(outgoing)}?fields=id,message,from`,page.access_token);
@@ -51,10 +58,8 @@ export async function deliverDirectReply({db,conversationId,messageId,recipientI
     const extra=[];
     for(const item of [...followTexts.map(t=>({text:t})),...images.map(url=>({url}))]){
       const body=item.url?{attachment:{type:'image',payload:{url:item.url,is_reusable:true}}}:{text:item.text};
-      const send=tag=>fetchImpl(ROOT+`${PAGE}/messages`,{method:'POST',headers:{authorization:`Bearer ${page.access_token}`,'content-type':'application/json'},
-        body:JSON.stringify({recipient:{id:String(recipientId)},message:body,...tag}),signal:AbortSignal.timeout(30000)});
-      let r=await send({messaging_type:'RESPONSE'});let j=await r.json().catch(()=>null);
-      if(!r.ok&&[400,403].includes(r.status)){r=await send({messaging_type:'MESSAGE_TAG',tag:'HUMAN_AGENT'});j=await r.json().catch(()=>null);}
+      const r=await post(body,30000);
+      const j=await r.json().catch(()=>null);
       if(!r.ok||!j?.message_id)throw Error('direct_delivery_unconfirmed');
       extra.push(String(j.message_id));
     }

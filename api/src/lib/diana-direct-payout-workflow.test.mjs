@@ -8,7 +8,7 @@ const stubs={
  'diana-direct-original.mjs':`export const readConversationMessages=()=>{throw Error('unexpected notice history')};export const readDirectOriginal=async({conversationId,messageId})=>({status:'ready',conversationId,messageId,messages:[{id:messageId,from:{id:'person',username:'creator'},message:'PRIVATE SOURCE'}]})`,
  'diana-direct-think.mjs':`export const directThink=()=>()=>{throw Error('unexpected inference')}`,
  'diana-direct-decide.mjs':`export const decideDirect=async()=>({action:'payout',reason:'payout_handoff_pending'})`,
- 'diana-direct-deliver.mjs':`export const deliverDirectReply=()=>{throw Error('payout must not send')}`,
+ 'diana-direct-deliver.mjs':`export const deliverDirectReply=()=>{throw Error('payout must not send')};export const standardReplyWindowOpen=()=>{throw Error('unexpected notice window check')}`,
  'diana-context.mjs':`export const prepareDianaContext=()=>{throw Error('fixture decide owns context')}`,
  'diana-direct-payout.mjs':`export const handoffDirectPayout=async({env,event,source,refreshOriginal,infer,readImage})=>{if(source.messageId!==event.message_id||typeof refreshOriginal!=='function'||typeof infer!=='function'||typeof readImage!=='function')throw Error('bad wiring');env.handoffs.push(event.event_id);return{status:'registered',payout_id:'p-'+event.message_id,amount_minor:48900}}`
 };

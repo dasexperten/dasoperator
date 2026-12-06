@@ -25,6 +25,11 @@ test('she answered, or she is already paid — no nudge',async()=>{
  const r2=await runLeadNudge({env:{DB:fakeDb('paid')},event:{...base,event_id:'action:y'},token:'t',now:t0,fetchImpl:fetchOf(conv),prepareContext:async()=>({system:''}),infer:async()=>{throw Error('no');}});
  assert.equal(r2.reason,'nudge_stage_paid');
 });
+test('an elapsed standard messaging window stops an automated nudge',async()=>{
+ const sent=[];const env={DB:fakeDb('agreed')};
+ const r=await runLeadNudge({env,event:base,token:'t',now:t0+24*3600000,fetchImpl:fetchOf(conv,sent),prepareContext:async()=>({system:''}),infer:async()=>{throw Error('must not infer');}});
+ assert.deepEqual(r,{status:'complete',reason:'nudge_window_closed'});assert.equal(sent.length,0);
+});
 test('schedule: lead gets a nudge in 3 hours; a paid blogger never',async()=>{
  const db=fakeDb('agreed');assert.equal(await scheduleLeadNudge(db,{cid:'c1',handle:'natali'},t0),true);
  assert.equal(JSON.parse(db.kv.get('lead_nudge:c1')).due,daytime(t0+24*3600000));{const h=new Date(daytime(Date.parse('2026-11-16T21:00:00Z'))+3*3600000).getUTCHours();assert.ok(h>=10&&h<21);}

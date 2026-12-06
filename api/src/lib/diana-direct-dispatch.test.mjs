@@ -16,6 +16,13 @@ function fixture(t){
 }
 test('dispatches one metadata-only signal and prevents concurrent starts',async t=>{const f=fixture(t);assert.equal((await dispatchDianaDirect(f.env,undefined,at)).dispatched,true);assert.equal(f.created.length,1);assert.equal(f.created[0].params.events[0].message_id,'m1');assert.ok(!('text' in f.created[0].params.events[0]));assert.equal((await dispatchDianaDirect(f.env,undefined,at)).reason,'diana_cloud_working');});
 test('payout and uncertain delivery remain pending and are not redispatched',async t=>{for(const reason of ['payout_handoff_pending','delivery_unknown']){const f=fixture(t);f.set('diana_direct_event:message:m1',{status:'pending',reason});assert.equal((await dispatchDianaDirect(f.env,undefined,at)).reason,'no_direct_signal_ready');assert.equal(f.created.length,0);}});
+test('an outside-window event stays visible for review without starting another workflow',async t=>{
+ const f=fixture(t),key='diana_direct_event:message:m1';
+ f.set(key,{status:'needs_review',reason:'delivery_outside_window',review_since_ms:at-3600000});
+ assert.equal((await dispatchDianaDirect(f.env,undefined,at)).reason,'no_direct_signal_ready');
+ assert.equal(f.created.length,0);
+ assert.equal(JSON.parse(f.sql.prepare('SELECT value FROM crm_sync_state WHERE key=?').get(key).value).reason,'delivery_outside_window');
+});
 test('unavailable attachment waits three minutes and stops after the third attempt',async t=>{const f=fixture(t);f.set('diana_direct_event:message:m1',{status:'pending',reason:'original_attachment_unavailable',attempt:1,retry_at:at+180000});assert.equal((await dispatchDianaDirect(f.env,undefined,at)).reason,'media_retry_waiting');assert.equal((await dispatchDianaDirect(f.env,undefined,at+180000)).dispatched,true);assert.equal(f.created[0].params.events[0].attempt,2);});
 test('uncertain creation holds the claim and cannot create a duplicate',async t=>{const f=fixture(t);f.env.DIANA_DIRECT.create=async()=>{throw Error('unknown')};assert.equal((await dispatchDianaDirect(f.env,undefined,at)).reason,'workflow_creation_unknown');assert.equal((await dispatchDianaDirect(f.env,undefined,at)).reason,'diana_cloud_working');});
 test('terminal workflow without receipt is held for review and releases only its exact lock',async t=>{

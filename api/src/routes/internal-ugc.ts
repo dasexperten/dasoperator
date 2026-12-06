@@ -15,6 +15,8 @@ import {runDieterTikTokApi} from '../lib/dieter-tiktok';
 import {saveDieterFlowTiming} from '../lib/dieter-flow-timing';
 
 const route = new Hono<{ Bindings: Env }>();
+const directTestTransport = (env: Env, requested?: string) =>
+  requested === 'openai' || env.DIANA_OPENAI_ENABLED === '1' ? 'openai_responses' : 'organization_subscription';
 // Fixed read-only self-test. It receives no creator content and cannot send a DM.
 route.post('/direct-subscription-check', async c => {
   const expected=c.env.CODEX_ROUTE_SECRET ?? '';
@@ -25,13 +27,16 @@ route.post('/direct-subscription-check', async c => {
   let stage='setup';
   try {
     const {directThink}=await import('../lib/diana-direct-think.mjs');
+    const transport = directTestTransport(c.env, c.req.query('transport'));
     const pixel='iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAfElEQVR4nNXOQREAMAjAsK7+PTMRPLhGQd7QJnESJ3ESJ3ESJ3ESJ3ESJ3ESJ3ESJ3ESJ3ESJ3ESJ3ESJ3ESJ3ESJ3ESJ3ESJ3ESJ3ESJ3ESJ3ESJ3ESJ3ESJ3ESJ3ESJ3ESJ3ESJ3ESJ3ESJ3ESJ3ESJ3ESJ3ES53Vg6wNShQF/fRSLfgAAAABJRU5ErkJggg==';
-    stage='image';const image=await directThink(c.env,'image')([{role:'user',content:'Name the single color of the image in English using one word.',images:[{mediaType:'image/png',data:pixel}]}],{model:'gpt-6.1-terra'});
+    stage='image';const image=await directThink(c.env,'image',{transport})([{role:'user',content:'Name the single color of the image in English using one word.',images:[{mediaType:'image/png',data:pixel}]}],{model:'gpt-6-luna'});
     stage='reply';
-    const out=await directThink(c.env,'reply')([{role:'user',content:'Reply with the single word OK.'}],{model:'gpt-6.1-terra'});
+    const out=await directThink(c.env,'reply',{transport})([{role:'user',content:'Reply with the single word OK.'}],{model:'gpt-6.1-terra'});
     const imageOk=/\bred\b/i.test(image.text);
-    return c.json({ok:imageOk&&out.text.trim().toLowerCase().startsWith('ok'),model_verified:out.receipt.model==='gpt-6.1-terra',image_verified:imageOk});
-  } catch (error) { const code=String((error as Error)?.message??''); return c.json({ok:false,error:/^direct_(?:inference_http_\d{3}|upstream_http_\d{3}|upstream_model_not_verified|upstream_empty_answer(?:_(?:completed|failed|incomplete|no_terminal))?|upstream_codex_no_pass|inference_invalid_receipt|subscription_unavailable|invalid_model|invalid_image)$/.test(code)?code:'subscription_check_failed',stage},503); }
+    return c.json({ok:imageOk&&out.text.trim().toLowerCase().startsWith('ok'),
+      model_verified:out.receipt.model==='gpt-6.1-terra'&&image.receipt.model==='gpt-6-luna',
+      image_verified:imageOk,transport});
+  } catch (error) { const code=String((error as Error)?.message??''); return c.json({ok:false,error:/^direct_(?:inference_http_\d{3}|upstream_http_\d{3}|upstream_model_not_verified|upstream_empty_answer(?:_(?:completed|failed|incomplete|no_terminal))?|upstream_codex_no_pass|upstream_refused|inference_invalid_receipt|openai_unavailable|subscription_unavailable|invalid_model|invalid_image)$/.test(code)?code:'subscription_check_failed',stage},503); }
 });
 // Owner 2026-11-18 acceptance test for Diana's permanent layer (CORE): a made-up conversation, no real
 // creator, no send, no payout. The blogger has the cart with our product and price, then sends an article
@@ -46,7 +51,8 @@ route.post('/core-test', async c => {
     const {decideDirect}=await import('../lib/diana-direct-decide.mjs');
     const {prepareDianaContext}=await import('../lib/diana-context.mjs');
     const {directThink}=await import('../lib/diana-direct-think.mjs');
-    const infer=(messages:any,options:any={})=>directThink(c.env,options.model==='gpt-6.1-terra'?'reply':options.model==='gpt-6-luna'?'image':'context')(messages,options);
+    const transport = directTestTransport(c.env, c.req.query('transport'));
+    const infer=(messages:any,options:any={})=>directThink(c.env,options.model==='gpt-6.1-terra'?'reply':options.model==='gpt-6-luna'?'image':'context',{transport})(messages,options);
     const PAGE='1697038263872226', her={id:'core-test-blogger',username:'core_test'};
     const t=(m:number)=>new Date(Date.now()-m*60_000).toISOString();
     const messages=[
@@ -70,7 +76,7 @@ route.post('/core-test', async c => {
     ]};
     const r:any=await decideDirect({source:refundSource,prepareContext:prepareDianaContext,infer,readImage:async()=>{throw Error('no_image');},env:c.env,facts:{stage:'paid',payouts:[{status:'paid',amount_minor:48900}]},finalAttempt:true});
     const refundOk=r.action==='reply'&&r.reply==='Вот номер для возврата: Т-Банк, +7 930 955-40-25';
-    return c.json({ok:asksRequisites&&!asksSeller&&refundOk,action:d.action,core:d.receipt?.core??null,asks_requisites:asksRequisites,asks_seller:asksSeller,reply,
+    return c.json({ok:asksRequisites&&!asksSeller&&refundOk,action:d.action,core:d.receipt?.core??null,asks_requisites:asksRequisites,asks_seller:asksSeller,reply,transport,
       refund:{ok:refundOk,action:r.action,core:r.receipt?.core??null,reply:r.reply??null}});
   } catch (error) { return c.json({ok:false,error:String((error as Error)?.message??error).slice(0,120)},503); }
 });

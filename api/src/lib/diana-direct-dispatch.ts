@@ -55,13 +55,14 @@ export async function dispatchDianaDirect(env:Env,priorityEventId?:string,now=Da
    const parked=state.status==='needs_review'||(state.status==='pending'&&Number(state.attempt??1)>=3);
    if(parked){
     const unknownSend=/delivery_unknown|delivery_unconfirmed/.test(String(state.reason??''));
+    const outsideWindow=String(state.reason??'').endsWith('_outside_window');
     // Owner 2026-11-18 (makeupleila waited from Monday): the second look was the last one, so a
     // chat parked twice was never opened again. While her message is still the last word (its
     // alarm stands), Diana looks again: 10 minutes after the first parking, then once an hour,
     // however old the message is. An unknown send is still never replayed.
     // Past seven days Instagram itself refuses our message, so there is nothing left to try.
     const open=!(now-Date.parse(String(item.at??''))>=7*86400000);
-    if(!unknownSend&&open&&!notice(item)&&!choice(item)&&!gold(item)){
+    if(!unknownSend&&!outsideWindow&&open&&!notice(item)&&!choice(item)&&!gold(item)){
      const wait=state.revisited?3600000:600000;
      if(now-Number(state.review_since_ms??0)<wait){earliest=Math.min(earliest,Number(state.review_since_ms??0)+wait);continue;}
      revisit=true;look=Number(state.looks??(state.revisited?1:0))+1;

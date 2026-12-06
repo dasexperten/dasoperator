@@ -331,10 +331,16 @@ service = "erp-ozon-sales"
 binding = "VN_EINVOICE"
 service = "erp-vn-einvoice"
 
-# Existing shared organization subscription door; no Diana-specific runner.
+# Shared organization subscription for the other ERP flows.
 [[services]]
 binding = "CODEX_DOOR"
 service = "organizacia"
+
+# Diana uses the official subscription client. This binding also allows checks before activation.
+[[services]]
+binding = "DIANA_NATIVE_CODEX"
+service = "dasoperator-direct-native"
+entrypoint = "NativeCodexService"
 
 # Owner 2026-11-06: keep worker logs so an outage has its cause on record.
 [observability]

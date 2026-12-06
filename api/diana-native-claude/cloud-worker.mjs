@@ -13,7 +13,9 @@ function isInference(request) {
 export class ClaudeDirectService extends WorkerEntrypoint {
   async fetch(request) {
     if (!isInference(request)) return response(404, 'not_found');
-    return this.env.DIANA_CLAUDE.getByName('diana-claude').fetch(request);
+    // A new deploy gets a fresh container: a warm one never keeps serving old runner code.
+    const version = this.env.CF_VERSION_METADATA?.id ?? 'unversioned';
+    return this.env.DIANA_CLAUDE.getByName(`diana-claude:${version}`).fetch(request);
   }
 }
 

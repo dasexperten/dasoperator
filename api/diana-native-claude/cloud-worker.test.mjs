@@ -17,7 +17,7 @@ const request = () => new Request('https://subscription.internal/infer', {method
 
 test('only the private service binding reaches inference; missing secrets never start a container', async () => {
   let reached = 0;
-  const service = new ClaudeDirectService({}, {DIANA_CLAUDE: {getByName(name) { assert.equal(name, 'diana-claude'); return {fetch() { reached++; return new Response(null, {status: 204}); }}; }}});
+  const service = new ClaudeDirectService({}, {CF_VERSION_METADATA: {id: 'v7'}, DIANA_CLAUDE: {getByName(name) { assert.equal(name, 'diana-claude:v7'); return {fetch() { reached++; return new Response(null, {status: 204}); }}; }}});
   assert.equal(publicWorker.fetch(request()).status, 404);
   assert.equal((await service.fetch(new Request('https://subscription.internal/health'))).status, 404);
   assert.equal((await service.fetch(request())).status, 204);

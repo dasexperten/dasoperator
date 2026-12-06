@@ -33,7 +33,7 @@ test('the exact ERP request crosses the private ingress and verifies the subscri
   });
   const response = await fetch(`${localOrigin}/infer`, { method: 'POST' });
   assert.equal(response.status, 404);
-  const result = await directThink({ DIANA_NATIVE_CODEX: { fetch: authorized } }, 'image')(messages);
+  const result = await directThink({ DIANA_NATIVE_CODEX: { fetch: authorized } }, 'image', { probeNative: true })(messages);
   assert.equal(result.text, 'red');
   assert.equal(result.receipt.model, 'gpt-6-luna');
 });

@@ -131,10 +131,12 @@ function prepare(request) {
 
 // Credentials stay in the signed-in Codex installation. Child state uses an
 // environment allowlist so any key, proxy, provider or token override is absent.
-function hostEnvironment() {
-  return Object.fromEntries(['HOME', 'USERPROFILE', 'CODEX_HOME', 'PATH', 'LANG', 'LC_ALL',
+function hostEnvironment(codexHome) {
+  const env = Object.fromEntries(['HOME', 'USERPROFILE', 'CODEX_HOME', 'PATH', 'LANG', 'LC_ALL',
     'LOGNAME', 'USER', 'TMPDIR', 'TMP', 'TEMP', 'SystemRoot', 'WINDIR']
     .filter(key => process.env[key] !== undefined).map(key => [key, process.env[key]]));
+  if (codexHome) env.CODEX_HOME = codexHome;
+  return env;
 }
 
 function runCli(start, binary, args, {cwd, env, input, timeout, status = false}) {
@@ -196,16 +198,29 @@ function completedText(output) {
   return text.trim();
 }
 
+async function verifyLogin(start, binary, options, accepted = SUBSCRIPTION_STATUS) {
+  const login = await runCli(start, binary, [...AUTH_ARGS, 'login', 'status'], {...options, status: true});
+  if (!login.split(/\r?\n/).some(line => accepted.has(line.trim()))) throw Error('native_subscription_required');
+}
+
+// The official workspace credential enters only the login process over stdin.
+// A fresh private CODEX_HOME belongs to this single authorized installation.
+export async function establishWorkspaceLogin({accessToken, codexHome, binary = 'codex', start = spawn}) {
+  if (!codexHome || typeof accessToken !== 'string' || !accessToken.trim()) throw Error('native_subscription_required');
+  const env = hostEnvironment(codexHome);
+  const options = {cwd: codexHome, env, timeout: 12_000};
+  await runCli(start, binary, [...AUTH_ARGS, 'login', '--with-access-token'], {...options, input: accessToken.trim() + '\n'});
+  await verifyLogin(start, binary, options, new Set(['Logged in using access token', 'Logged in using personal access token']));
+}
+
 // Options belong to the trusted host configuration, never to a transport request.
-export function createNativeCodexInference({binary = 'codex', start = spawn, timeout = 150_000} = {}) {
+export function createNativeCodexInference({binary = 'codex', start = spawn, timeout = 150_000, codexHome} = {}) {
   return async function infer(request) {
     const task = prepare(request);
     const cwd = await mkdtemp(join(tmpdir(), 'diana-codex-')).catch(() => { throw Error('native_workspace_unavailable'); });
     try {
-      const env = hostEnvironment();
-      const login = await runCli(start, binary, [...AUTH_ARGS, 'login', 'status'],
-        {cwd, env, timeout: Math.min(timeout, 10_000), status: true});
-      if (!login.split(/\r?\n/).some(line => SUBSCRIPTION_STATUS.has(line.trim()))) throw Error('native_subscription_required');
+      const env = hostEnvironment(codexHome);
+      await verifyLogin(start, binary, {cwd, env, timeout: Math.min(timeout, 10_000)});
       const args = ['exec', '--ephemeral', '--sandbox', 'read-only', '--ignore-user-config', '--ignore-rules',
         '--skip-git-repo-check', '--color', 'never', '--json', '--model', task.model, '--cd', cwd, ...EXEC_CONFIG];
       if (task.schemaText) {

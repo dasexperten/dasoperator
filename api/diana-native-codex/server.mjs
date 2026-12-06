@@ -21,11 +21,14 @@ export function createNativeCodexServer({ key, infer = createNativeCodexInferenc
   let running = false;
   return createServer({ requestTimeout: 20_000, headersTimeout: 10_000 }, async (request, response) => {
     response.on('error', () => {});
-    if (request.method !== 'POST' || request.url !== '/infer') return send(response, 404, { error: 'not_found' });
+    const health = request.method === 'GET' && request.url === '/health';
+    const inference = request.method === 'POST' && request.url === '/infer';
+    if (!health && !inference) return send(response, 404, { error: 'not_found' });
     const supplied = Buffer.from(request.headers.authorization ?? '');
     if (supplied.length !== authorization.length || !timingSafeEqual(supplied, authorization)) {
       return send(response, 404, { error: 'not_found' });
     }
+    if (health) return send(response, 200, { ready: true });
     if (request.headers['content-type']?.split(';', 1)[0] !== 'application/json') {
       return send(response, 415, { error: 'json_required' });
     }

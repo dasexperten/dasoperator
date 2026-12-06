@@ -30,7 +30,7 @@ test('preserves the safe terminal category when Terra returns no image answer',a
 test('the private native binding receives original input and only its matching subscription receipt is accepted',async()=>{
  const messages=[{role:'user',content:'name the color',images:[{mediaType:'image/png',data:'YQ=='}]}];
  const schema={type:'object',properties:{color:{type:'string'}},required:['color'],additionalProperties:false};
- const env={DIANA_NATIVE_CODEX:{async fetch(url,init){
+ const env={DIANA_NATIVE_CODEX_ACTIVE:'enabled',DIANA_NATIVE_CODEX:{async fetch(url,init){
   assert.equal(url,'https://subscription.internal/infer');
   const {requestId,operation,model,messages:input,schema:outputSchema}=JSON.parse(init.body);
   assert.deepEqual(input,messages);assert.deepEqual(outputSchema,schema);
@@ -43,7 +43,15 @@ test('the private native binding receives original input and only its matching s
 
 test('native unavailability never repeats a creator request through the other door',async()=>{
  let calls=0;
- const env={CODEX_ROUTE_SECRET:'fixture',CODEX_DOOR:{async fetch(){calls++;}},DIANA_NATIVE_CODEX:{async fetch(){return new Response(null,{status:503});}}};
+ const env={CODEX_ROUTE_SECRET:'fixture',CODEX_DOOR:{async fetch(){calls++;}},DIANA_NATIVE_CODEX_ACTIVE:'enabled',DIANA_NATIVE_CODEX:{async fetch(){return new Response(null,{status:503});}}};
  await assert.rejects(directThink(env,'reply')([{role:'user',content:'fixture'}]),/subscription_runner_http_503/);
  assert.equal(calls,0);
+});
+
+test('a deployed private binding can be probed explicitly before normal Direct is switched',async()=>{
+ const messages=[{role:'user',content:'fixture'}];
+ const env={CODEX_ROUTE_SECRET:'fixture',CODEX_DOOR:{async fetch(){return Response.json({ok:true,model:'gpt-6.1-terra',text:'old'});}},DIANA_NATIVE_CODEX:{async fetch(){return new Response(null,{status:503});}}};
+ assert.equal((await directThink(env,'reply')(messages)).text,'old');
+ await assert.rejects(directThink(env,'reply',{probeNative:true})(messages),/subscription_runner_http_503/);
+ await assert.rejects(directThink({},'reply',{probeNative:true})(messages),/direct_subscription_unavailable/);
 });

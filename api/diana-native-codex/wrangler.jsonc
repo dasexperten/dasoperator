@@ -1,0 +1,21 @@
+{
+  "name": "dasoperator-direct-native",
+  "main": "cloud-worker.mjs",
+  "compatibility_date": "2026-12-03",
+  "compatibility_flags": ["enable_request_signal"],
+  "workers_dev": false,
+  "preview_urls": false,
+  "observability": { "enabled": false },
+  "containers": [
+    {
+      "class_name": "DianaCodexContainer",
+      "scheduling_policy": "durable_object",
+      "images": { "base": { "dockerfile": "./Dockerfile" } },
+      "observability": { "logs": { "enabled": false } }
+    }
+  ],
+  "durable_objects": {
+    "bindings": [{ "name": "NATIVE_CODEX", "class_name": "DianaCodexContainer" }]
+  },
+  "exports": { "DianaCodexContainer": { "type": "durable-object", "storage": "sqlite" } }
+}

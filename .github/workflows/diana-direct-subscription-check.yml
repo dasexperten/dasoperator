@@ -1,20 +1,28 @@
 name: Diana Direct subscription check
 on:
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      native_probe:
+        description: Probe the private native Codex binding before activation
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
   check:
     runs-on: ubuntu-latest
     steps:
-      - name: Check existing shared subscription door without creator data
+      - name: Check subscription access without creator data
         env:
           DIRECT_SECRET: ${{ secrets.CODEX_ROUTE_SECRET }}
+          NATIVE_PROBE: ${{ inputs.native_probe }}
         run: |
           set -eu
           test -n "$DIRECT_SECRET"
+          if [ "$NATIVE_PROBE" = true ]; then set -- -H 'X-Diana-Inference: native'; else set --; fi
           response=$(curl --max-time 210 -sS -X POST \
             -H "X-Codex-Route-Secret: $DIRECT_SECRET" \
+            "$@" \
             https://dasoperator-api.dasexperten.workers.dev/internal/ugc/direct-subscription-check)
-          printf '%s' "$response" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d.get("ok") and d.get("model_verified") and d.get("image_verified"), d'
-          echo 'Shared subscription inference verified'
+          printf '%s' "$response" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d.get("ok") and d.get("model_verified") and d.get("image_verified"), d; assert sys.argv[1] != "true" or d.get("transport") == "codex-native", d' "$NATIVE_PROBE"
+          echo 'Subscription inference verified'

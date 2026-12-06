@@ -110,3 +110,13 @@ test('live: Sonnet reads the red image through the subscription', {skip: !proces
   assert.equal(out.receipt.auth, 'subscription');
   assert.match(out.receipt.model, /^claude-sonnet-/);
 });
+
+test('number, string and array bounds in the schema are accepted and enforced', async () => {
+  const schema = {type: 'object', additionalProperties: false, required: ['scores'], properties: {scores: {type: 'object', additionalProperties: false, required: ['c0', 'c1'],
+    properties: {c0: {type: 'number', minimum: 0, maximum: 1}, c1: {type: 'number', minimum: 0, maximum: 1}}}}};
+  const task = prepare({requestId: 'r', operation: 'context', messages: [{role: 'user', content: 'x'}], schema});
+  assert.equal(task.check({scores: {c0: 0.8, c1: 0}}), true);
+  assert.equal(task.check({scores: {c0: 1.5, c1: 0}}), false);
+  assert.throws(() => prepare({requestId: 'r', operation: 'context', messages: [{role: 'user', content: 'x'}],
+    schema: {type: 'object', additionalProperties: false, required: ['a'], properties: {a: {type: 'number', minimum: 'low'}}}}), /schema/);
+});

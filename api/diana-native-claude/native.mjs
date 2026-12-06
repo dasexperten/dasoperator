@@ -35,7 +35,8 @@ const TYPE_CHECKS = new Map([
   ['integer', Number.isInteger],
   ['null', value => value === null],
 ]);
-const SCHEMA_KEYS = new Set(['type', 'properties', 'required', 'additionalProperties', 'items', 'enum', 'title', 'description']);
+const SCHEMA_KEYS = new Set(['type', 'properties', 'required', 'additionalProperties', 'items', 'enum', 'title', 'description',
+  'minimum', 'maximum', 'minLength', 'maxLength', 'minItems', 'maxItems']);
 
 function isObject(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -51,6 +52,16 @@ function schemaCheck(schema, depth = 0) {
   if (choices !== undefined && (!Array.isArray(choices) || !choices.length ||
     choices.some(choice => choice !== null && !['string', 'number', 'boolean'].includes(typeof choice)))) throw invalid();
   const nested = [];
+  const bound = name => {
+    if (schema[name] === undefined) return undefined;
+    if (!Number.isFinite(schema[name])) throw invalid();
+    return schema[name];
+  };
+  const [minimum, maximum, minLength, maxLength, minItems, maxItems] =
+    ['minimum', 'maximum', 'minLength', 'maxLength', 'minItems', 'maxItems'].map(bound);
+  nested.push(value => typeof value !== 'number' || ((minimum === undefined || value >= minimum) && (maximum === undefined || value <= maximum)));
+  nested.push(value => typeof value !== 'string' || ((minLength === undefined || value.length >= minLength) && (maxLength === undefined || value.length <= maxLength)));
+  nested.push(value => !Array.isArray(value) || ((minItems === undefined || value.length >= minItems) && (maxItems === undefined || value.length <= maxItems)));
   if (types.includes('object')) {
     if (!isObject(schema.properties) || !Array.isArray(schema.required) || schema.additionalProperties !== false) throw invalid();
     const fields = Object.entries(schema.properties);

@@ -84,7 +84,8 @@ export async function runPayoutNotice({env,event,token,infer,prepareContext,fetc
   // the 200-character limit. The limit is now in the instruction, and an overlong answer gets one more try.
   let {reply,sendCards}=await planNotice({messages,system:context.system,infer,task:event.task,amountRub,product:row.product,payoutNote:row.note});
   if(reply&&reply.length>200)({reply,sendCards}=await planNotice({messages,system:context.system+'\nYour previous reply was too long. Write at most 150 characters.',infer,task:event.task,amountRub,product:row.product,payoutNote:row.note}));
-  if(!reply||reply.length>200)return{status:'pending',reason:'notice_reply_invalid'};
+  // Owner 2026-12-07: the rejection names its cause, so a silent class of drops is visible at once.
+  if(!reply||reply.length>200)return{status:'pending',reason:'notice_reply_invalid',detail:reply?`too_long_${reply.length}`:'empty'};
   if(!await conversationUnchanged(fetchImpl,event.cid,page.access_token,messages.at(-1)?.id))return{status:'pending',reason:'notice_conversation_changed'};
   const claim=await env.DB.prepare('INSERT INTO crm_sync_state(key,value,updated_at) VALUES(?1,?2,?3) ON CONFLICT(key) DO NOTHING').bind(key,JSON.stringify({status:'claimed',at:now}),now).run();
   if(!claim?.meta?.changes)return{status:'pending',reason:'notice_already_claimed'};

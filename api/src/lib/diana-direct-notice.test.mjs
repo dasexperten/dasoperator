@@ -137,5 +137,5 @@ test('Owner 07.12: a notice still overlong after the retry sends nothing',async(
  const {d,env}=db();d.prepare("INSERT INTO ugc_payouts(id,handle,status,amount_minor,konsol_payment_id,konsol_status,paid_at) VALUES('p1','alice','paid',46000,'k1','executed','2026-11-11T08:05:00Z')").run();
  const sent=[];const infer=async()=>({text:JSON.stringify({send_cards:false,reply:'x'.repeat(260)})});
  const r=await runPayoutNotice({env,event:{cid:'c1',message_id:'m2',event_id:'action:x',task:'payout_paid_notice',payout_id:'p1'},token:'t',infer,prepareContext:ctx,fetchImpl:meta(sent),now:NOW});
- assert.equal(r.reason,'notice_reply_invalid');assert.equal(sent.length,0);
+ assert.equal(r.reason,'notice_reply_invalid');assert.equal(r.detail,'too_long_260');assert.equal(sent.length,0);
 });

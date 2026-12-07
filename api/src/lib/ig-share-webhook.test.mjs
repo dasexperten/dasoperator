@@ -50,3 +50,21 @@ test('the empty polled message gets the forwarded link, so Diana sees the reel i
   assert.equal(messages[2].is_unsupported, true); // no webhook record: unchanged, nothing guessed
   assert.equal(messages[0].message, 'Добрый день');
 });
+
+test('Owner 07.12: every incoming message is recorded without its text, echoes are skipped, first receipt kept', async () => {
+  const { extractInbound, saveInbound, INBOUND_PREFIX } = await import('./ig-share-webhook.mjs');
+  const payload = { entry: [{ messaging: [
+    { sender: { id: 's1' }, timestamp: 1000, message: { mid: 'm1', text: '+79990000000 Сбер' } },
+    { sender: { id: 'brand' }, timestamp: 1001, message: { mid: 'm2', text: 'наш ответ', is_echo: true } },
+    { sender: { id: 's2' }, timestamp: 1002, message: { mid: 'm3', attachments: [{ type: 'image' }] } },
+  ] }] };
+  const inbound = extractInbound(payload);
+  assert.deepEqual(inbound.map(m => m.mid), ['m1', 'm3']);
+  assert.equal(JSON.stringify(inbound).includes('Сбер'), false);
+  const rows = new Map();
+  const db = { prepare: sql => ({ bind: (k, v, t) => ({ run: async () => { if (!rows.has(k)) rows.set(k, v); return { meta: { changes: 1 } }; } }) }) };
+  await saveInbound(db, inbound, 5);
+  await saveInbound(db, inbound, 9);
+  assert.equal(JSON.parse(rows.get(INBOUND_PREFIX + 'm1')).received_at, 5);
+  assert.equal(JSON.parse(rows.get(INBOUND_PREFIX + 'm3')).attachments, 1);
+});

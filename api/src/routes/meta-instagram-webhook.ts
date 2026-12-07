@@ -1,6 +1,6 @@
 import { Hono } from 'hono';
 import type { Env } from '../types';
-import { validSignature, extractShares, saveShares } from '../lib/ig-share-webhook.mjs';
+import { validSignature, extractShares, saveShares, extractInbound, saveInbound } from '../lib/ig-share-webhook.mjs';
 
 // Owner 2026-11-11: Meta's Instagram messaging webhook for app DasWA. Public path
 // (outside /api), but every delivery must carry DasWA's signature. It only records
@@ -22,6 +22,8 @@ app.post('/', async (c) => {
   try { payload = JSON.parse(raw); } catch { return c.text('ok'); }
   const shares = extractShares(payload);
   if (shares.length) await saveShares(c.env.DB, shares);
+  // Owner 2026-12-07: every incoming message is recorded, so a silent Meta and a dropped message can be told apart.
+  try { const inbound = extractInbound(payload); if (inbound.length) await saveInbound(c.env.DB, inbound); } catch { /* recording never fails the delivery */ }
   // Keep a short sample of unseen formats so the first real reel can be checked by hand.
   try {
     const kinds = JSON.stringify(payload).match(/"type":"[a-z_]+"/g)?.slice(0, 5) ?? [];

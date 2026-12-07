@@ -72,3 +72,32 @@ export async function applyShares(db, messages) {
   }
   return filled;
 }
+
+// Owner 2026-12-07: new people in Instagram «Запросы» went unanswered all day, and ERP could not tell
+// whether Meta delivered their messages at all, because this route kept forwarded reels only.
+// Every incoming message is now recorded by id: sender, time and attachment count. Never the text.
+export const INBOUND_PREFIX = 'ig_inbound:';
+
+/** Every incoming (not echoed) message in a webhook body. */
+export function extractInbound(payload) {
+  const out = [];
+  for (const entry of Array.isArray(payload?.entry) ? payload.entry : []) {
+    for (const event of Array.isArray(entry?.messaging) ? entry.messaging : []) {
+      const message = event?.message;
+      if (!message?.mid || message.is_echo) continue;
+      out.push({ mid: String(message.mid), sender: String(event?.sender?.id ?? ''), at: Number(event?.timestamp) || null,
+        has_text: typeof message.text === 'string' && message.text.length > 0,
+        attachments: Array.isArray(message.attachments) ? message.attachments.length : 0 });
+    }
+  }
+  return out;
+}
+
+/** Record incoming messages once each; the first receipt time is kept. */
+export async function saveInbound(db, inbound, now = Date.now()) {
+  for (const m of inbound) {
+    await db.prepare('INSERT INTO crm_sync_state(key,value,updated_at) VALUES(?1,?2,?3) ON CONFLICT(key) DO NOTHING')
+      .bind(INBOUND_PREFIX + m.mid, JSON.stringify({ ...m, received_at: now }), now).run();
+  }
+  return inbound.length;
+}

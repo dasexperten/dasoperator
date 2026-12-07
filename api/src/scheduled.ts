@@ -616,83 +616,8 @@ export async function handleScheduled(
   }
 
 
-  // F4 Lyubertsy fulfillment / Skladbot WMS — stock snapshot + requests mirror sync.
-  // Runs every 6 hours at :30 (03:30, 09:30, 15:30, 21:30 МСК), offset from
-  // Performance API (:05) and Modulbank (:15) to avoid clustering.
-  // Both calls are idempotent.
-  if (cron === '30 */6 * * *') {
-    console.log('[cron:f4-sync] starting Skladbot stock snapshot');
-    try {
-      const r = await env.SELF.fetch(new Request(
-        'https://internal/api/external-stocks/sync',
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({}),
-        }
-      ));
-      if (strict && !r.ok) throw new Error(`Skladbot HTTP ${r.status}`);
-      const out = await r.json() as { success: boolean; result?: { synced?: Array<{ warehouse_id: string; rows: number; provider: string }> }; errors?: unknown[] };
-      if (out.success && out.result?.synced) {
-        for (const s of out.result.synced) {
-          console.log(`[cron:f4-sync] ${s.warehouse_id} ${s.provider}: ${s.rows} rows`);
-        }
-      } else {
-        console.error('[cron:f4-sync] sync returned errors:', JSON.stringify(out.errors));
-        recordFailure('Skladbot stock sync returned errors');
-      }
-    } catch (e) { recordFailure(e);
-      console.error('[cron:f4-sync] stock sync failed:', e);
-    }
-
-    console.log('[cron:f4-sync] starting Skladbot requests mirror');
-    try {
-      const r = await env.SELF.fetch(new Request(
-        'https://internal/api/external-requests/sync',
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({}),
-        }
-      ));
-      if (strict && !r.ok) throw new Error(`Skladbot HTTP ${r.status}`);
-      const out = await r.json() as { success: boolean; result?: { synced: number; total: number; errors: string[] }; errors?: unknown[] };
-      if (out.success && out.result) {
-        console.log(`[cron:f4-sync] requests: ${out.result.synced}/${out.result.total} synced, ${out.result.errors.length} errors`);
-        if (out.result.errors.length) recordFailure(`Skladbot requests: ${out.result.errors.length} errors`);
-      } else {
-        console.error('[cron:f4-sync] requests sync returned errors:', JSON.stringify(out.errors));
-        recordFailure('Skladbot requests sync returned errors');
-      }
-    } catch (e) { recordFailure(e);
-      console.error('[cron:f4-sync] requests sync failed:', e);
-    }
-
-    // Owner 2026-07-29: turning a mirrored request into an operation was a
-    // hand-run endpoint (mp_delivery only, 30 rows a call) and acceptance /
-    // writeoff had no path at all. 135 of 217 requests sat unposted, June and
-    // July at zero. Both now run right after the mirror, oldest first.
-    for (const step of [
-      { name: 'mp-delivery', path: '/api/external-requests/mp-delivery-backfill?limit=50' },
-      { name: 'acc-wof', path: '/api/external-requests/import?limit=50' },
-    ]) {
-      console.log(`[cron:f4-sync] importing ${step.name}`);
-      try {
-        const r = await env.SELF.fetch(new Request(
-          `https://internal${step.path}`,
-          { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }
-        ));
-        if (strict && !r.ok) throw new Error(`Skladbot HTTP ${r.status}`);
-        const body = await r.json() as { success?: boolean; ok?: boolean; result?: { imported?: number; units?: number; results?: Array<{ reason?: string }>; errors?: unknown[] }; imported?: number; units?: number; results?: Array<{ reason?: string }>; errors?: unknown[] };
-        const out = body.result ?? body;
-        if (body.success === false || body.ok === false || out.errors?.length || out.results?.some(item => /^insert_failed_/.test(item.reason ?? ''))) recordFailure(`Skladbot ${step.name}: partial import failed`);
-        console.log(`[cron:f4-sync] ${step.name}: imported ${out.imported ?? 0}, units ${out.units ?? 0}`);
-      } catch (e) { recordFailure(e);
-        console.error(`[cron:f4-sync] ${step.name} import failed:`, e);
-      }
-    }
-    return;
-  }
+  // Owner 2026-12-07: the F4 Lyubertsy Skladbot sync is removed for good — F4 moved to a new
+  // program; Skladbot got no request after 2026-09-09. Mirrored history stays in D1.
 
   // Owner 2026-10-17: the direct Modulbank API pull is removed for good. Modulbank lines
   // arrive from the bank's notification letters (workers/erp-modulbank-mail), every day.

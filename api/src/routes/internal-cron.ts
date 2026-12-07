@@ -15,7 +15,6 @@ import { STEPS } from '../cron-steps';
 import { runApiStep } from '../../../workers/_shared/run-journal';
 
 const MOVED: Record<string, string> = {
-  'erp-skladbot-sync': '30 */6 * * *',
   'erp-pulse-warm': '0 1 * * *',
   'erp-web-analytics': '30 2 * * *',
   'erp-wb-weekly-report': '0 4 * * 4',

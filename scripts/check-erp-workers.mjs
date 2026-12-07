@@ -25,6 +25,7 @@ const KEY_LITERAL = [
 
 // Owner-approved exceptions to "timer, no model" — each with the Owner's word.
 const RETIRED = {
+  'erp-skladbot-sync': 'Owner 2026-12-07: F4 Lyubertsy moved off Skladbot (no request since 2026-09-09, key expired 2026-11-13); old program removed',
   'erp-ozon-turnover': 'Owner 2026-10-12: board copy of an ERP total; the ERP already shows it',
   'erp-ozon-week': 'Owner 2026-10-12: board copy of an ERP total; the ERP already shows it',
   'erp-wb-turnover': 'Owner 2026-10-12: board copy of an ERP total; the ERP already shows it',

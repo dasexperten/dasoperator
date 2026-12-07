@@ -104,9 +104,6 @@
   "erp-site-stock": [
     "10 */3 * * *"
   ],
-  "erp-skladbot-sync": [
-    "30 */6 * * *"
-  ],
   "erp-social-queue": [
     "40 4,7,10,13,16,19 * * *"
   ],

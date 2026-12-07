@@ -29,11 +29,6 @@ test('an earlier site ingestion failure does not skip the independent abandoned-
  deps.modules['./lib/crm-carts']={sweepAbandoned:async()=>{swept++;return 1}};
  await assert.rejects(run('7 * * * *'),/orders unavailable/);assert.equal(swept,1);
 });
-test('Skladbot HTTP/returned errors fail the batch after all independent legs finish',async t=>{
- const {run}=fixture(t);let calls=0;
- const env={SELF:{fetch:async()=>{calls++;if(calls===1)return new Response('failed',{status:500});if(calls===2)return Response.json({success:true,result:{synced:1,total:2,errors:['one missing']}});return Response.json({imported:1})}}};
- await assert.rejects(run('30 */6 * * *',env),/Skladbot HTTP500|Skladbot HTTP 500/);assert.equal(calls,4);
-});
 test('watchdog failure still lets cron failure reconciliation run',async t=>{
  const {run,deps}=fixture(t);let reconciled=0;
  deps.modules['./lib/watchdog']={runWatchdog:async()=>{throw Error('watchdog unavailable')}};
@@ -61,8 +56,3 @@ test('successful dispatch resolves and unknown strict dispatch fails',async t=>{
  await assert.rejects(run('unknown'),/No scheduled handler/);
 });
 test('retired retention dispatch cannot delete records',async t=>{const {run}=fixture(t);await assert.rejects(run('0 3 1 * *'),/No scheduled handler/);});
-test('nested importer partial failure cannot be reported as zero successful work',async t=>{
- const {run}=fixture(t);let calls=0;
- const env={SELF:{fetch:async()=>{calls++;return Response.json(calls===1?{success:true,result:{synced:[]}}:calls===2?{success:true,result:{synced:0,total:0,errors:[]}}:calls===3?{success:true,result:{processed:1,results:[{reason:'insert_failed_DB'}]}}:{ok:true,imported:1,units:2,results:[{reason:'imported'}]})}}};
- await assert.rejects(run('30 */6 * * *',env),/partial import failed/);assert.equal(calls,4);
-});

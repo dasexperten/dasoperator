@@ -99,3 +99,26 @@ test('Owner 2026-11-29: at night the Gold welcome leaves at once, an ordinary me
  const out=await dispatchDianaDirect(f.env,undefined,night);
  assert.equal(out.dispatched,true);assert.deepEqual(f.created[0].params.events.map(e=>e.event_id),['action:gold1']);
 });
+
+test('an outside-window chat is told to the Owner by Telegram once, with the hand-reply deadline',async t=>{
+ const f=fixture(t);const sent=[];
+ f.env.DASORG_API_KEY='k';f.env.ORGANIZATION={async fetch(_u,init){sent.push(JSON.parse(init.body));return new Response(JSON.stringify({ok:true,message_id:sent.length}));}};
+ f.set('diana_direct_event:message:m1',{status:'needs_review',reason:'delivery_outside_window',review_since_ms:at-3600000});
+ const now=at+2*86400000;
+ await dispatchDianaDirect(f.env,undefined,now);
+ await dispatchDianaDirect(f.env,undefined,now+180000);
+ assert.equal(sent.length,1);
+ assert.equal(sent[0].slug,'diana-helios');
+ assert.match(sent[0].text,/@creator — ответить до 18 ноября/);
+ assert.equal(f.created.length,0);
+});
+
+test('a chat older than seven days or still answerable sends no Telegram',async t=>{
+ const f=fixture(t);const sent=[];
+ f.env.DASORG_API_KEY='k';f.env.ORGANIZATION={async fetch(_u,init){sent.push(init);return new Response(JSON.stringify({ok:true,message_id:1}));}};
+ f.set('diana_direct_event:message:m1',{status:'needs_review',reason:'delivery_outside_window',review_since_ms:at});
+ await dispatchDianaDirect(f.env,undefined,at+8*86400000);
+ f.set('diana_direct_event:message:m1',{status:'needs_review',reason:'reply_needs_review',review_since_ms:at});
+ await dispatchDianaDirect(f.env,undefined,at+3600000);
+ assert.equal(sent.length,0);
+});

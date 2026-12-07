@@ -1,6 +1,7 @@
 import type {Env} from '../types';
 import {pendingDianaMessages} from './diana-alarm';
 import {reserveDianaCloud,releaseDianaCloud} from './diana-cloud-lock';
+import {alertHandReplies} from './diana-hand-reply-alert';
 // @ts-expect-error plain JS module
 import {directSubscriptionConfigured} from './diana-direct-think.mjs';
 // @ts-expect-error plain JS module
@@ -43,6 +44,8 @@ export async function dispatchDianaDirect(env:Env,priorityEventId?:string,now=Da
  const choice=(e:any)=>e.task==='owner_choice'&&typeof e.question_id==='string'&&String(e.event_id).startsWith('action:')&&String(e.queue_key).startsWith('diana_action_pending:')&&typeof e.cid==='string';
  let pending=(await pendingDianaMessages(env,now)).filter((e:any)=>notice(e)||choice(e)||gold(e)||
   typeof e.message_id==='string' && e.event_id==='message:'+e.message_id && String(e.queue_key).startsWith('diana_round_alarm:'));
+ // Owner 2026-12-07: chats past Instagram's 24-hour automatic window go to the Owner by Telegram.
+ try{await alertHandReplies(env,pending,now);}catch{/* never blocks replies */}
  if(night){pending=pending.filter((e:any)=>e.task==='gold_welcome'&&gold(e));if(!pending.length)return {dispatched:false,reason:'outside_direct_hours'};}
  pending.sort((a:any,b:any)=>Number(notice(b))-Number(notice(a))||Number(!!b.pay)-Number(!!a.pay)||Number(choice(b))-Number(choice(a))||Number(gold(b))-Number(gold(a))||Number(b.event_id===priorityEventId&&!!priorityEventId)-Number(a.event_id===priorityEventId&&!!priorityEventId)||Date.parse(b.at??0)-Date.parse(a.at??0));
  // The native subscription runner accepts one operation at a time. The workflow
@@ -73,7 +76,7 @@ export async function dispatchDianaDirect(env:Env,priorityEventId?:string,now=Da
      if(now-Number(state.review_since_ms??0)<wait){earliest=Math.min(earliest,Number(state.review_since_ms??0)+wait);continue;}
      revisit=true;look=Number(state.looks??(state.revisited?1:0))+1;
     }else{
-     // Owner 2026-11-11: no Telegram for parked chats; it stays visible in the ERP.
+     // Owner 2026-11-11: no Telegram for parked chats, except past the 24-hour window (Owner 2026-12-07, alertHandReplies).
      continue;
     }
    }else{

@@ -20,8 +20,8 @@ async function planNotice({messages, system, infer, task, amountRub, product, pa
   const instruction=manual
     ? 'The owner has already sent a manual transfer notice. Do not write a payment message.'
     : paid
-      ? 'Write a short Russian payment confirmation in the company plural. State the confirmed amount. Ask only for the next unfinished step. Never request a placed order, screenshot or details already provided. When the stage is uncertain, confirm the transfer alone.'
-      : 'In one short warm Russian message, explain that our transfer was declined by the bank. Ask only for the missing new bank details. Do not send cards.';
+      ? 'Write a short Russian payment confirmation in the company plural. State the confirmed amount. Ask only for the next unfinished step. Never request a placed order, screenshot or details already provided. When the stage is uncertain, confirm the transfer alone. The reply must be at most 180 characters.'
+      : 'In one short warm Russian message, explain that our transfer was declined by the bank. Ask only for the missing new bank details. Do not send cards. The reply must be at most 180 characters.';
   const history=messages.map(m=>({
     direction:[PAGE,BRAND].includes(String(m.from?.id))?'out':'in',text:String(m.message??''),
     attachments:(m.attachments?.data??[]).map(a=>a.mime_type??(a.video_data?'video':'attachment')),
@@ -80,7 +80,10 @@ export async function runPayoutNotice({env,event,token,infer,prepareContext,fetc
   if(!standardReplyWindowOpen(creator.created_time,now))return{status:'pending',reason:'notice_outside_window'};
   const amountRub=(Number(row.amount_minor)/100).toFixed(Number(row.amount_minor)%100?2:0);
   const context=await prepareContext({task:JSON.stringify({task:event.task,amount_rub:amountRub}),githubToken:env.GITHUB_TOKEN,infer});
-  const {reply,sendCards}=await planNotice({messages,system:context.system,infer,task:event.task,amountRub,product:row.product,payoutNote:row.note});
+  // Owner 2026-12-07: two paid notices (zarifzode__o5, sofiya200050) were dropped because the model wrote past
+  // the 200-character limit. The limit is now in the instruction, and an overlong answer gets one more try.
+  let {reply,sendCards}=await planNotice({messages,system:context.system,infer,task:event.task,amountRub,product:row.product,payoutNote:row.note});
+  if(reply&&reply.length>200)({reply,sendCards}=await planNotice({messages,system:context.system+'\nYour previous reply was too long. Write at most 150 characters.',infer,task:event.task,amountRub,product:row.product,payoutNote:row.note}));
   if(!reply||reply.length>200)return{status:'pending',reason:'notice_reply_invalid'};
   if(!await conversationUnchanged(fetchImpl,event.cid,page.access_token,messages.at(-1)?.id))return{status:'pending',reason:'notice_conversation_changed'};
   const claim=await env.DB.prepare('INSERT INTO crm_sync_state(key,value,updated_at) VALUES(?1,?2,?3) ON CONFLICT(key) DO NOTHING').bind(key,JSON.stringify({status:'claimed',at:now}),now).run();

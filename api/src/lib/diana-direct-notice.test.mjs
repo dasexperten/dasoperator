@@ -128,9 +128,9 @@ test('an accepted manual follow-up is marked sent only with the exact outgoing M
 test('Owner 07.12: an overlong paid notice gets one shorter retry instead of being dropped',async()=>{
  const {d,env}=db();d.prepare("INSERT INTO ugc_payouts(id,handle,status,amount_minor,konsol_payment_id,konsol_status,paid_at) VALUES('p1','alice','paid',46000,'k1','executed','2026-11-11T08:05:00Z')").run();
  const sent=[];const prompts=[];
- const infer=async m=>{prompts.push(m[0].content);return{text:JSON.stringify({send_cards:false,reply:prompts.length===1?'Перевели 460 ₽. '.repeat(20):'Перевели 460 ₽ по СБП, проверьте, пожалуйста)'})};};
+ const infer=async m=>{prompts.push(m[0].content);return{text:JSON.stringify({send_cards:false,reply:prompts.length===1?'Перевели 460 ₽. '.repeat(40):'Перевели 460 ₽ по СБП, проверьте, пожалуйста)'})};};
  const r=await runPayoutNotice({env,event:{cid:'c1',message_id:'m2',event_id:'action:x',task:'payout_paid_notice',payout_id:'p1'},token:'t',infer,prepareContext:ctx,fetchImpl:meta(sent),now:NOW});
- assert.equal(r.status,'complete');assert.equal(prompts.length,2);assert.match(prompts[0],/at most 180 characters/);assert.match(prompts[1],/too long/);
+ assert.equal(r.status,'complete');assert.equal(prompts.length,2);assert.match(prompts[0],/at most 200 characters/);assert.match(prompts[1],/too long/);
  assert.equal(sent[0].message.text,'Перевели 460 ₽ по СБП, проверьте, пожалуйста)');
 });
 test('Owner 07.12: a notice still overlong after the retry sends nothing',async()=>{
@@ -138,4 +138,14 @@ test('Owner 07.12: a notice still overlong after the retry sends nothing',async(
  const sent=[];const infer=async()=>({text:JSON.stringify({send_cards:false,reply:'x'.repeat(260)})});
  const r=await runPayoutNotice({env,event:{cid:'c1',message_id:'m2',event_id:'action:x',task:'payout_paid_notice',payout_id:'p1'},token:'t',infer,prepareContext:ctx,fetchImpl:meta(sent),now:NOW});
  assert.equal(r.reason,'notice_reply_invalid');assert.equal(r.detail,'too_long_260');assert.equal(sent.length,0);
+});
+
+test('Owner 07.12: a notice of two sentences over 200 characters goes out as two messages',async()=>{
+ const {d,env}=db();d.prepare("INSERT INTO ugc_payouts(id,handle,status,amount_minor,konsol_payment_id,konsol_status,paid_at) VALUES('p1','alice','paid',46000,'k1','executed','2026-11-11T08:05:00Z')").run();
+ const first='Перевели 460 ₽ по СБП на Т-Банк, проверьте, пожалуйста, поступление. '+'Спасибо, что вы с нами. '.repeat(4);
+ const second='Теперь ждём ваш ролик с пастой в деле, пришлите его сюда в Direct, когда будет готов.';
+ const sent=[];const infer=async()=>({text:JSON.stringify({send_cards:false,reply:first+second})});
+ const r=await runPayoutNotice({env,event:{cid:'c1',message_id:'m2',event_id:'action:x',task:'payout_paid_notice',payout_id:'p1'},token:'t',infer,prepareContext:ctx,fetchImpl:meta(sent),now:NOW});
+ assert.equal(r.status,'complete');assert.equal(sent.length,2);
+ assert.ok(sent.every(x=>x.message.text.length<=200));assert.equal(sent[1].message.text,second);
 });

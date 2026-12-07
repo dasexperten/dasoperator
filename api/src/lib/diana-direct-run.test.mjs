@@ -7,7 +7,7 @@ test('completes only after delivery proof without storing conversation text',asy
 test('payout and uncertain delivery remain pending without acknowledgment',async()=>{for(const mode of ['payout','unknown']){const f=fixture();let ack=0;f.options.acknowledge=async()=>{ack++;return true};if(mode==='payout')f.options.decide=async()=>({action:'payout',reason:'payout_handoff_pending'});else f.options.deliver=async()=>({status:'unknown'});assert.equal((await runDirect(f.options)).status,'pending');assert.equal(ack,0);assert.equal(f.stored.length,0);}});
 
 
-test('payout callback receives originals in memory, prepares only approval and never sends or acknowledges',async()=>{
+test('payout callback without a recipient prepares only approval and never sends or acknowledges',async()=>{
  const f=fixture();f.options.decide=async()=>({action:'payout',reason:'payout_handoff_pending'});let n=0;
  f.options.handoffPayout=async({source,event:e})=>{n++;assert.equal(source.messages[0].message,'PRIVATE INCOMING');assert.equal(e.event_id,event.event_id);return{status:'registered',payout_id:'p1',amount_minor:48900,private_text:'PRIVATE'};};
  f.options.deliver=async()=>assert.fail('no message on preparation');f.options.acknowledge=async()=>assert.fail('no answered ACK on preparation');
@@ -84,3 +84,20 @@ test('Owner 2026-11-12: a price-list answer is closed warmly and the creator is 
   console.log('info ok');
 }
 test('Owner 2026-11-18 K8: a paid creator\'s money question gets one holding line and stays with the Owner',async()=>{const f=fixture();let ack=0,text='';f.options.acknowledge=async()=>{ack++;return true};f.options.deliver=async(d)=>{text=d.text;return {status:'verified',outgoingId:'o'}};f.options.decide=async()=>({action:'wait',reason:'owner_decides_money',holding:'Передали вопрос, ответим сегодня.',recipientId:'person'});const out=await runDirect(f.options);assert.equal(out.status,'pending');assert.equal(out.reason,'owner_decides_money');assert.equal(text,'Передали вопрос, ответим сегодня.');assert.equal(ack,0);});
+
+test('Owner 07.12: a registered payout gets the exact receipt line at once and closes the chat, never a payment claim',async()=>{
+ const {PAYOUT_RECEIVED_TEXT}=await import('./diana-direct-run.mjs');
+ const f=fixture();f.options.decide=async()=>({action:'payout',recipientId:'person'});
+ f.options.handoffPayout=async()=>({status:'registered',payout_id:'p1',amount_minor:46000});
+ const sent=[];f.options.deliver=async m=>{sent.push(m.text);return{status:'verified',outgoingId:'o1'};};let ack=0;f.options.acknowledge=async()=>{ack++;return true;};
+ const out=await runDirect(f.options);
+ assert.deepEqual(sent,['Спасибо, реквизиты получили, переведём в ближайшее время.']);assert.equal(PAYOUT_RECEIVED_TEXT,sent[0]);
+ assert.equal(out.status,'complete');assert.equal(out.reason,'payout_awaiting_owner_thanked');assert.equal(out.payout_id,'p1');assert.equal(ack,1);
+ assert.doesNotMatch(sent[0],/перевели|оплачено/i);
+});
+test('Owner 07.12: an unconfirmed receipt line keeps the payout chat pending, the button stays',async()=>{
+ const f=fixture();f.options.decide=async()=>({action:'payout',recipientId:'person'});
+ f.options.handoffPayout=async()=>({status:'registered',payout_id:'p1',amount_minor:46000});
+ f.options.deliver=async()=>({status:'unknown'});let ack=0;f.options.acknowledge=async()=>{ack++;return true;};
+ const out=await runDirect(f.options);assert.equal(out.status,'pending');assert.equal(out.reason,'delivery_unknown');assert.equal(out.payout_id,'p1');assert.equal(ack,0);
+});

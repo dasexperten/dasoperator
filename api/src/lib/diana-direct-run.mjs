@@ -1,6 +1,8 @@
 // Orchestrates one signal in memory. Do not return messages or decisions from
 // a Workflow step: Cloudflare persists step results. Only status and IDs leave.
 import {requisitesQuestion} from './diana-requisites-question.mjs';
+// Owner 2026-12-07, word for word.
+export const PAYOUT_RECEIVED_TEXT='Спасибо, реквизиты получили, переведём в ближайшее время.';
 export async function runDirect({event,readOriginal,decide,handoffPayout,deliver,deliverCards,deliverInfo,saveProof,acknowledge,pendingAmount,markFee,agreedExtra,markLead}) {
   const source=await readOriginal({conversationId:event.cid,messageId:event.message_id});
   if(source.status!=='ready')return {status:'superseded'};
@@ -15,7 +17,15 @@ export async function runDirect({event,readOriginal,decide,handoffPayout,deliver
     if(handoff?.status==='registered') {
       if(typeof handoff.payout_id!=='string'||!handoff.payout_id||!Number.isSafeInteger(handoff.amount_minor)||handoff.amount_minor<=0)
         throw Error('direct_payout_receipt_invalid');
-      return {status:'prepared',reason:'payout_awaiting_owner',payout_id:handoff.payout_id,amount_minor:handoff.amount_minor};
+      // Owner 2026-12-07 (zarifzode__o5 waited a night in silence): the moment the button stands, Diana
+      // tells her the details are received. Never a claim of payment; the paid notice follows separately.
+      if(event.dryRun||!decision.recipientId)return {status:'prepared',reason:'payout_awaiting_owner',payout_id:handoff.payout_id,amount_minor:handoff.amount_minor};
+      const thanked=await deliver({conversationId:event.cid,messageId:event.message_id,recipientId:decision.recipientId,text:PAYOUT_RECEIVED_TEXT});
+      if(thanked.status==='preview')return {status:'preview',payout_id:handoff.payout_id};
+      if(thanked.status!=='verified')return {status:'pending',reason:'delivery_'+thanked.status,payout_id:handoff.payout_id};
+      await saveProof({event_id:event.event_id,cid:event.cid,message_id:event.message_id,verified:true,proof:'Original Meta outgoing receipt read back',outgoing_id:thanked.outgoingId,executor:'diana_direct_workflow',core:decision.receipt?.core??null,payout_id:handoff.payout_id});
+      const acknowledged=await acknowledge(event);
+      return acknowledged?{status:'complete',reason:'payout_awaiting_owner_thanked',core:decision.receipt?.core??null,payout_id:handoff.payout_id,amount_minor:handoff.amount_minor,outgoing_id:thanked.outgoingId}:{status:'pending',reason:'newer_event_preserved',payout_id:handoff.payout_id};
     }
     if(handoff?.status==='registered_without_amount') {
       // Owner 11.11.2026: the button already stands; one simple question asks for the amount.

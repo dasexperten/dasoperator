@@ -14,14 +14,28 @@ export const GOLD_TASK='gold_welcome';
 
 const ideaDecision = 'Read the entire conversation in chronological order. Consider only the current collaboration. Set send_cards=true only if a new scenario brief is needed. Set false if ideas/cards have been sent already, a format or idea is agreed, filming is scheduled, a video is delivered, the purchase is an add-on to that collaboration, or the stage is unclear. A private handoff or a faceless format already agreed remains valid.';
 
+// Owner 2026-12-07: «длинный ответ уходит двумя сообщениями». A notice over 200 characters is split at a
+// sentence boundary into two messages of at most 200 each; it is never dropped for its length alone.
+export function splitNotice(text,limit=200){
+  const t=String(text??'').trim();
+  if(!t)return null;
+  if(t.length<=limit)return [t];
+  const parts=t.match(/[^.!?…]+[.!?…]*\s*/g)??[t];
+  for(let i=parts.length-1;i>0;i--){
+    const a=parts.slice(0,i).join('').trim(),b=parts.slice(i).join('').trim();
+    if(a&&b&&a.length<=limit&&b.length<=limit)return [a,b];
+  }
+  return null;
+}
+
 async function planNotice({messages, system, infer, task, amountRub, product, payoutNote}){
   const manual=task===MANUAL_FOLLOWUP_TASK;
   const paid=task==='payout_paid_notice';
   const instruction=manual
     ? 'The owner has already sent a manual transfer notice. Do not write a payment message.'
     : paid
-      ? 'Write a short Russian payment confirmation in the company plural. State the confirmed amount. Ask only for the next unfinished step. Never request a placed order, screenshot or details already provided. When the stage is uncertain, confirm the transfer alone. The reply must be at most 180 characters.'
-      : 'In one short warm Russian message, explain that our transfer was declined by the bank. Ask only for the missing new bank details. Do not send cards. The reply must be at most 180 characters.';
+      ? 'Write a short Russian payment confirmation in the company plural. State the confirmed amount. Ask only for the next unfinished step. Never request a placed order, screenshot or details already provided. When the stage is uncertain, confirm the transfer alone. Keep it short: at most 200 characters, or two short messages of at most 200 each.'
+      : 'In one short warm Russian message, explain that our transfer was declined by the bank. Ask only for the missing new bank details. Do not send cards. Keep it short: at most 200 characters, or two short messages of at most 200 each.';
   const history=messages.map(m=>({
     direction:[PAGE,BRAND].includes(String(m.from?.id))?'out':'in',text:String(m.message??''),
     attachments:(m.attachments?.data??[]).map(a=>a.mime_type??(a.video_data?'video':'attachment')),
@@ -83,19 +97,22 @@ export async function runPayoutNotice({env,event,token,infer,prepareContext,fetc
   // Owner 2026-12-07: two paid notices (zarifzode__o5, sofiya200050) were dropped because the model wrote past
   // the 200-character limit. The limit is now in the instruction, and an overlong answer gets one more try.
   let {reply,sendCards}=await planNotice({messages,system:context.system,infer,task:event.task,amountRub,product:row.product,payoutNote:row.note});
-  if(reply&&reply.length>200)({reply,sendCards}=await planNotice({messages,system:context.system+'\nYour previous reply was too long. Write at most 150 characters.',infer,task:event.task,amountRub,product:row.product,payoutNote:row.note}));
+  if(reply&&!splitNotice(reply))({reply,sendCards}=await planNotice({messages,system:context.system+'\nYour previous reply was too long. Write at most 150 characters.',infer,task:event.task,amountRub,product:row.product,payoutNote:row.note}));
+  const pieces=splitNotice(reply);
   // Owner 2026-12-07: the rejection names its cause, so a silent class of drops is visible at once.
-  if(!reply||reply.length>200)return{status:'pending',reason:'notice_reply_invalid',detail:reply?`too_long_${reply.length}`:'empty'};
+  if(!pieces)return{status:'pending',reason:'notice_reply_invalid',detail:reply?`too_long_${reply.length}`:'empty'};
   if(!await conversationUnchanged(fetchImpl,event.cid,page.access_token,messages.at(-1)?.id))return{status:'pending',reason:'notice_conversation_changed'};
   const claim=await env.DB.prepare('INSERT INTO crm_sync_state(key,value,updated_at) VALUES(?1,?2,?3) ON CONFLICT(key) DO NOTHING').bind(key,JSON.stringify({status:'claimed',at:now}),now).run();
   if(!claim?.meta?.changes)return{status:'pending',reason:'notice_already_claimed'};
   let outgoing;
   try{
-    const sent=await postStandardMessage(fetchImpl,page.access_token,creator.from.id,{text:reply});
-    outgoing=String(sent?.message_id??'');
-    if(!outgoing)throw Error('notice_unconfirmed');
-    const proof=await graph(fetchImpl,`${encodeURIComponent(outgoing)}?fields=id,message,from`,page.access_token);
-    if(proof?.message!==reply||![PAGE,BRAND].includes(String(proof?.from?.id??'')))throw Error('notice_unconfirmed');
+    for(const piece of pieces){
+      const sent=await postStandardMessage(fetchImpl,page.access_token,creator.from.id,{text:piece});
+      outgoing=String(sent?.message_id??'');
+      if(!outgoing)throw Error('notice_unconfirmed');
+      const proof=await graph(fetchImpl,`${encodeURIComponent(outgoing)}?fields=id,message,from`,page.access_token);
+      if(proof?.message!==piece||![PAGE,BRAND].includes(String(proof?.from?.id??'')))throw Error('notice_unconfirmed');
+    }
   }catch{
     await env.DB.prepare('UPDATE crm_sync_state SET value=?2,updated_at=?3 WHERE key=?1').bind(key,JSON.stringify({status:'unknown',...(outgoing?{outgoing_id:outgoing}:{}),at:now}),Date.now()).run();
     return{status:'pending',reason:'notice_delivery_unknown'};

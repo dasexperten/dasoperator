@@ -273,20 +273,54 @@ async function matchTbankBankInflow(
   return tx.id;
 }
 
-/** Persist a T-Bank daily acquiring register and reconcile it against TBANK-YYYYMM + bank_transactions. */
-export async function ingestTbankRegisterCsv(
+/** Parse the daily summary directly from an oplata@tbank.ru email subject + body/snippet. */
+export function parseTbankEmailSummary(
+  subject: string,
+  bodyPlain: string,
+  filename?: string,
+): ParsedTbankRegister | null {
+  const subjDate = (subject || '').match(/(\d{2})\.(\d{2})\.(\d{4})/);
+  const fnDate = (filename || '').match(/(\d{4})(\d{2})(\d{2})\.csv$/i);
+  const reportDate = subjDate
+    ? `${subjDate[3]}-${subjDate[2]}-${subjDate[1]}`
+    : fnDate
+      ? `${fnDate[1]}-${fnDate[2]}-${fnDate[3]}`
+      : null;
+  if (!reportDate) return null;
+
+  const body = bodyPlain || '';
+  const grossMatch = body.match(/Сумма всех операций:\s*([\d\s.,]+)\s*руб/i);
+  const feeMatch = body.match(/Комиссия банка:\s*([\d\s.,]+)\s*руб/i);
+  const dedMatch = body.match(/Удержания[^:]*:\s*([\d\s.,]+)\s*руб/i);
+  if (!grossMatch && !feeMatch) return null;
+
+  const grossAmount = round2(parseRuNumber(grossMatch?.[1]));
+  const totalCommission = round2(parseRuNumber(feeMatch?.[1]));
+  const deductions = round2(parseRuNumber(dedMatch?.[1]));
+  const netPayout = round2(grossAmount - totalCommission - deductions);
+
+  return {
+    reportDate,
+    transferDate: null,
+    monthKey: reportDate.slice(0, 7),
+    orderCount: 0,
+    refundCount: deductions > 0 ? 1 : 0,
+    grossAmount,
+    bankCommission: totalCommission,
+    fiscalCommission: 0,
+    totalCommission,
+    netPayout,
+    rows: [],
+  };
+}
+
+async function persistTbankRegister(
   env: Env,
   invId: string,
-  csvText: string,
+  parsed: ParsedTbankRegister,
   filename: string,
   meta?: { threadId?: string; r2Key?: string },
-): Promise<TbankRegisterIngestResult | null> {
-  const parsed = parseTbankRegisterCsv(csvText, filename);
-  if (parsed.rows.length === 0) {
-    console.log(`[tbank-register] no rows parsed from ${filename} (inbox ${invId})`);
-    return null;
-  }
-
+): Promise<TbankRegisterIngestResult> {
   const now = Math.floor(Date.now() / 1000);
   const operationReference = `TBANK-${parsed.monthKey.replace('-', '')}`;
   const op = await env.DB.prepare(
@@ -303,11 +337,14 @@ export async function ingestTbankRegisterCsv(
   if (existingReg) {
     await env.DB.prepare(
       `UPDATE tbank_acquiring_registers
-          SET transfer_date = ?, month_key = ?, filename = ?,
+          SET transfer_date = COALESCE(?, transfer_date),
+              month_key = ?,
+              filename = ?,
               gmail_thread_id = COALESCE(?, gmail_thread_id),
               invoice_inbox_id = ?,
               r2_key = COALESCE(?, r2_key),
-              order_count = ?, refund_count = ?,
+              order_count = CASE WHEN ? > 0 THEN ? ELSE order_count END,
+              refund_count = CASE WHEN ? > 0 THEN ? ELSE refund_count END,
               gross_amount = ?, bank_commission = ?, fiscal_commission = ?,
               total_commission = ?, net_payout = ?,
               operation_id = COALESCE(?, operation_id),
@@ -316,7 +353,8 @@ export async function ingestTbankRegisterCsv(
     ).bind(
       parsed.transferDate, parsed.monthKey, filename,
       meta?.threadId ?? null, invId, meta?.r2Key ?? null,
-      parsed.orderCount, parsed.refundCount,
+      parsed.orderCount, parsed.orderCount,
+      parsed.refundCount, parsed.refundCount,
       parsed.grossAmount, parsed.bankCommission, parsed.fiscalCommission,
       parsed.totalCommission, parsed.netPayout,
       operationId, now, registerId,
@@ -339,21 +377,23 @@ export async function ingestTbankRegisterCsv(
     ).run();
   }
 
-  await env.DB.prepare(`DELETE FROM tbank_acquiring_rows WHERE register_id = ?`).bind(registerId).run();
+  if (parsed.rows.length > 0) {
+    await env.DB.prepare(`DELETE FROM tbank_acquiring_rows WHERE register_id = ?`).bind(registerId).run();
 
-  const rowStmts = parsed.rows.map((r, idx) => env.DB.prepare(
-    `INSERT INTO tbank_acquiring_rows (
-       id, register_id, report_date, month_key, order_number,
-       payment_id, rrn, payment_system, op_type, op_date, transfer_date,
-       gross_amount, bank_commission, fiscal_commission, net_amount, created_at
-     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-  ).bind(
-    `tbrow_${registerId}_${idx}`, registerId, parsed.reportDate, parsed.monthKey, r.orderNumber,
-    r.paymentId, r.rrn, r.paymentSystem, r.opType, r.opDate, r.transferDate,
-    r.grossAmount, r.bankCommission, r.fiscalCommission, r.netAmount, now,
-  ));
-  for (let i = 0; i < rowStmts.length; i += 50) {
-    await env.DB.batch(rowStmts.slice(i, i + 50));
+    const rowStmts = parsed.rows.map((r, idx) => env.DB.prepare(
+      `INSERT INTO tbank_acquiring_rows (
+         id, register_id, report_date, month_key, order_number,
+         payment_id, rrn, payment_system, op_type, op_date, transfer_date,
+         gross_amount, bank_commission, fiscal_commission, net_amount, created_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).bind(
+      `tbrow_${registerId}_${idx}`, registerId, parsed.reportDate, parsed.monthKey, r.orderNumber,
+      r.paymentId, r.rrn, r.paymentSystem, r.opType, r.opDate, r.transferDate,
+      r.grossAmount, r.bankCommission, r.fiscalCommission, r.netAmount, now,
+    ));
+    for (let i = 0; i < rowStmts.length; i += 50) {
+      await env.DB.batch(rowStmts.slice(i, i + 50));
+    }
   }
 
   let matchedBankTxId = existingReg?.matched_bank_tx_id ?? null;
@@ -408,6 +448,36 @@ export async function ingestTbankRegisterCsv(
   };
 }
 
+/** Persist a T-Bank daily acquiring register from CSV and reconcile it against TBANK-YYYYMM + bank_transactions. */
+export async function ingestTbankRegisterCsv(
+  env: Env,
+  invId: string,
+  csvText: string,
+  filename: string,
+  meta?: { threadId?: string; r2Key?: string },
+): Promise<TbankRegisterIngestResult | null> {
+  const parsed = parseTbankRegisterCsv(csvText, filename);
+  if (parsed.rows.length === 0) {
+    console.log(`[tbank-register] no rows parsed from ${filename} (inbox ${invId})`);
+    return null;
+  }
+  return persistTbankRegister(env, invId, parsed, filename, meta);
+}
+
+/** Persist a T-Bank daily acquiring register from the email subject + plain-text body summary. */
+export async function ingestTbankRegisterSummary(
+  env: Env,
+  invId: string,
+  subject: string,
+  bodyPlain: string,
+  filename: string,
+  meta?: { threadId?: string; r2Key?: string },
+): Promise<TbankRegisterIngestResult | null> {
+  const parsed = parseTbankEmailSummary(subject, bodyPlain, filename);
+  if (!parsed) return null;
+  return persistTbankRegister(env, invId, parsed, filename, meta);
+}
+
 async function callEmailerTB(env: Env, body: Record<string, unknown>): Promise<any> {
   const r = await (env as any).EMAILER.fetch('https://emailer/', {
     method: 'POST',
@@ -458,36 +528,7 @@ export async function backfillTbankRegisters(env: Env, days = 60): Promise<Tbank
   const isCsvAtt = (mime: unknown, filename: string): boolean =>
     String(mime || '').toLowerCase().includes('csv') || filename.toLowerCase().endsWith('.csv');
 
-  const ingestOneUrl = async (threadId: string, msgId: string, fn: string, r2Url: string) => {
-    const csvText = await fetchCsvTextTB(env, r2Url);
-    if (!csvText) return;
-
-    const r2Key = r2Url.includes('.r2.dev/') ? r2Url.split('.r2.dev/')[1]! : r2Url;
-    const invId = `tbbackfill_${msgId}`;
-    try {
-      await env.DB.prepare(
-        `INSERT OR IGNORE INTO invoice_inbox
-           (id, source_type, gmail_message_id, gmail_thread_id, email_from, email_subject,
-            attachment_filename, attachment_r2_key, attachment_content_type,
-            classification, status, created_at)
-         VALUES (?, 'gmail', ?, ?, 'oplata@tbank.ru', 'Реестр платежей',
-            ?, ?, 'text/csv', 'sale_payment', 'queued', ?)`
-      ).bind(
-        invId,
-        msgId,
-        threadId || msgId,
-        fn,
-        r2Key,
-        Math.floor(Date.now() / 1000),
-      ).run();
-    } catch { /* exists */ }
-
-    const reg = await ingestTbankRegisterCsv(env, invId, csvText, fn, {
-      threadId: threadId || msgId,
-      r2Key,
-    });
-    if (!reg) return;
-
+  const recordResult = (reg: TbankRegisterIngestResult) => {
     result.registers_ingested++;
     if (reg.matchedBankTxId) result.bank_txs_matched++;
     result.details.push({
@@ -501,9 +542,48 @@ export async function backfillTbankRegisters(env: Env, days = 60): Promise<Tbank
     });
   };
 
+  const ensureInboxRow = async (invId: string, msgId: string, threadId: string, fn: string, r2Key: string, subj: string) => {
+    try {
+      await env.DB.prepare(
+        `INSERT OR IGNORE INTO invoice_inbox
+           (id, source_type, gmail_message_id, gmail_thread_id, email_from, email_subject,
+            attachment_filename, attachment_r2_key, attachment_content_type,
+            classification, status, created_at)
+         VALUES (?, 'gmail', ?, ?, 'oplata@tbank.ru', ?,
+            ?, ?, 'text/csv', 'sale_payment', 'queued', ?)`
+      ).bind(
+        invId,
+        msgId,
+        threadId || msgId,
+        subj || 'Реестр платежей',
+        fn,
+        r2Key,
+        Math.floor(Date.now() / 1000),
+      ).run();
+    } catch { /* exists */ }
+  };
+
+  const ingestOneUrl = async (threadId: string, msgId: string, fn: string, r2Url: string, subj: string) => {
+    const csvText = await fetchCsvTextTB(env, r2Url);
+    if (!csvText) return false;
+
+    const r2Key = r2Url.includes('.r2.dev/') ? r2Url.split('.r2.dev/')[1]! : r2Url;
+    const invId = `tbbackfill_${msgId}`;
+    await ensureInboxRow(invId, msgId, threadId, fn, r2Key, subj);
+
+    const reg = await ingestTbankRegisterCsv(env, invId, csvText, fn, {
+      threadId: threadId || msgId,
+      r2Key,
+    });
+    if (!reg) return false;
+    recordResult(reg);
+    return true;
+  };
+
   for (const t of threads) {
     const threadId = String(t.thread_id || '');
     const subject = String(t.subject || '');
+    const snippet = String(t.last_message_snippet || '');
     if (/реестр пополнений/i.test(subject)) continue;
     if (threadId) {
       const already = await env.DB.prepare(
@@ -511,6 +591,23 @@ export async function backfillTbankRegisters(env: Env, days = 60): Promise<Tbank
       ).bind(threadId).first();
       if (already) continue;
     }
+
+    // Fast path: if subject + snippet already contain all 3 summary lines, ingest without get_thread.
+    if (/реестр платежей/i.test(subject) && /Удержания/i.test(snippet)) {
+      const summary = parseTbankEmailSummary(subject, snippet);
+      if (summary) {
+        result.reports_found++;
+        const fn = `000121${summary.reportDate.replace(/-/g, '')}.csv`;
+        const invId = `tbbackfill_${threadId}`;
+        await ensureInboxRow(invId, threadId, threadId, fn, '', subject);
+        const reg = await ingestTbankRegisterSummary(env, invId, subject, snippet, fn, { threadId });
+        if (reg) {
+          recordResult(reg);
+          continue;
+        }
+      }
+    }
+
     let handledInThread = 0;
 
     for (const att of (t.attachments_resolved || [])) {
@@ -518,7 +615,7 @@ export async function backfillTbankRegisters(env: Env, days = 60): Promise<Tbank
       if (!att?.r2_url || !fn || !isCsvAtt(att.mime_type, fn)) continue;
       handledInThread++;
       result.reports_found++;
-      await ingestOneUrl(threadId, String(att.message_id || threadId), fn, String(att.r2_url));
+      await ingestOneUrl(threadId, String(att.message_id || threadId), fn, String(att.r2_url), subject);
     }
 
     for (const meta of (t.attachments_meta || [])) {
@@ -537,7 +634,7 @@ export async function backfillTbankRegisters(env: Env, days = 60): Promise<Tbank
       } catch { continue; }
       if (!dl || !dl.success || !dl.r2_url) continue;
 
-      await ingestOneUrl(threadId, String(meta.message_id || threadId), fn, String(dl.r2_url));
+      await ingestOneUrl(threadId, String(meta.message_id || threadId), fn, String(dl.r2_url), subject);
     }
 
     if (handledInThread === 0 && t.has_attachments !== false && threadId) {
@@ -547,6 +644,7 @@ export async function backfillTbankRegisters(env: Env, days = 60): Promise<Tbank
       } catch { continue; }
 
       const seenInThread = new Set<string>();
+      let ingestedFromThr = false;
       const handleItem = async (defaultMsgId: string, item: any) => {
         const fn = typeof item === 'string'
           ? item
@@ -578,7 +676,9 @@ export async function backfillTbankRegisters(env: Env, days = 60): Promise<Tbank
         if (!r2Url) return;
 
         result.reports_found++;
-        await ingestOneUrl(threadId, itemMsgId, fn, r2Url);
+        if (await ingestOneUrl(threadId, itemMsgId, fn, r2Url, subject)) {
+          ingestedFromThr = true;
+        }
       };
 
       for (const m of (thr?.messages || [])) {
@@ -591,15 +691,19 @@ export async function backfillTbankRegisters(env: Env, days = 60): Promise<Tbank
       for (const att of (thr?.attachments_meta || [])) await handleItem(threadId, att);
       for (const att of (thr?.attachments || [])) await handleItem(threadId, att);
 
-      if (result.reports_found === 0 && !result.sample_thread) {
+      // Summary fallback from full message body_plain when bridge couldn't download .csv
+      if (!ingestedFromThr && /реестр платежей/i.test(subject)) {
         const firstMsg = thr?.messages?.[0];
-        result.sample_thread = {
-          thread_id: threadId,
-          thr_keys: Object.keys(thr || {}),
-          msg_count: (thr?.messages || []).length,
-          first_msg_keys: firstMsg ? Object.keys(firstMsg) : [],
-          first_msg_attachments: firstMsg?.attachment_names ?? firstMsg?.attachments ?? firstMsg?.attachments_meta ?? null,
-        };
+        const bodyPlain = String(firstMsg?.body_plain || snippet || '');
+        const msgId = String(firstMsg?.message_id || threadId);
+        const fn = String(firstMsg?.attachment_names?.[0] || '');
+        const invId = `tbbackfill_${msgId}`;
+        await ensureInboxRow(invId, msgId, threadId, fn, '', subject);
+        const reg = await ingestTbankRegisterSummary(env, invId, subject, bodyPlain, fn || `000121${subject}.csv`, { threadId });
+        if (reg) {
+          result.reports_found++;
+          recordResult(reg);
+        }
       }
     }
   }

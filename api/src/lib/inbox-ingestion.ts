@@ -20,7 +20,7 @@ import { callAnthropicRaw } from './anthropic';
 import { callGeminiPdf } from './gemini';
 import { callPro } from './llm';
 import { createDailySaleFromYandexCsv } from './yandex-pay-sale';
-import { decodeCsvBytes, ingestTbankRegisterCsv } from './tbank-register';
+import { decodeCsvBytes, ingestTbankRegisterCsv, ingestTbankRegisterSummary, parseTbankEmailSummary } from './tbank-register';
 
 const EMAILER_BRIDGE = 'https://emailer-bridge.dasexperten.workers.dev/';
 const R2_PUBLIC_BASE = 'https://pub-0e2fb2d28ea9408bbaa1bdd64b3bf256.r2.dev/';
@@ -378,7 +378,39 @@ export async function runInboxIngestion(env: Env): Promise<IngestionStats> {
                 if (dl?.success && dl?.r2_url) r2Url = String(dl.r2_url);
               } catch { /* ignore */ }
             }
-            if (!r2Url) continue;
+            if (!r2Url) {
+              const senderLower = String(t.watchlist_sender || m.from || t.last_message_from || '').toLowerCase();
+              const subj = String(t.subject || '');
+              const bodyTxt = String(m.body_plain || t.last_message_snippet || '');
+              if (senderLower.includes('oplata@tbank.ru') && /реестр платежей/i.test(subj)) {
+                const summary = parseTbankEmailSummary(subj, bodyTxt, fn);
+                if (summary) {
+                  const invId = `tbcron_${msgId || t.thread_id}`;
+                  try {
+                    await env.DB.prepare(
+                      `INSERT OR IGNORE INTO invoice_inbox
+                         (id, source_type, gmail_message_id, gmail_thread_id, email_from, email_subject,
+                          attachment_filename, attachment_content_type, classification, status, created_at)
+                       VALUES (?, 'gmail', ?, ?, 'oplata@tbank.ru', ?, ?, 'text/csv', 'sale_payment', 'queued', ?)`
+                    ).bind(invId, msgId || t.thread_id, t.thread_id, subj, fn, Math.floor(Date.now() / 1000)).run();
+                    const reg = await ingestTbankRegisterSummary(env, invId, subj, bodyTxt, fn, { threadId: t.thread_id });
+                    if (reg) {
+                      stats.auto_attached++;
+                      stats.invoices_added.push({
+                        vendor: 'T-Bank',
+                        amount: reg.netPayout,
+                        currency: 'RUB',
+                        auto_attached_to: reg.operationReference || `TBANK-REG-${reg.reportDate}`,
+                        suggested_match: null,
+                      });
+                    }
+                  } catch (tbSumErr) {
+                    console.error(`[inbox-cron] tbank summary fallback failed for ${t.thread_id}:`, tbSumErr);
+                  }
+                }
+              }
+              continue;
+            }
 
             const r2Key = r2Url.includes('.r2.dev/') ? r2Url.split('.r2.dev/')[1] : r2Url;
             candidates.push({

@@ -9,7 +9,7 @@ const built = await build({
   format: 'esm',
   write: false,
 });
-const { decodeCsvBytes, parseTbankRegisterCsv } = await import(
+const { decodeCsvBytes, parseTbankRegisterCsv, parseTbankEmailSummary } = await import(
   `data:text/javascript;base64,${Buffer.from(built.outputFiles[0].text).toString('base64')}`
 );
 
@@ -95,4 +95,32 @@ test('returns empty rows for header-only or empty CSV', () => {
   assert.equal(parsed.rows.length, 0);
   assert.equal(parsed.orderCount, 0);
   assert.equal(parseTbankRegisterCsv('', 'empty.csv').rows.length, 0);
+});
+
+test('parses oplata@tbank.ru email summary body accurately', () => {
+  const s1 = parseTbankEmailSummary(
+    'Реестр платежей за 06.12.2026',
+    'Добрый день.\n\nМагазин: ООО "ДАС ЭКСПЕРТЕН ЕВРАЗИЯ".\n\nСумма всех операций: 997.00 руб.\n\nКомиссия банка: 51.68 руб.\n\nУдержания (возвраты, чарджбэки и др.): 0 руб.',
+  );
+  assert.ok(s1);
+  assert.equal(s1.reportDate, '2026-12-06');
+  assert.equal(s1.monthKey, '2026-12');
+  assert.equal(s1.grossAmount, 997);
+  assert.equal(s1.totalCommission, 51.68);
+  assert.equal(s1.netPayout, 945.32);
+
+  const s2 = parseTbankEmailSummary(
+    'Реестр платежей за 05.12.2026',
+    'Сумма всех операций: 17.40 руб.\nКомиссия банка: 4.52 руб.\nУдержания (возвраты, чарджбэки и др.): 0 руб.',
+  );
+  assert.ok(s2);
+  assert.equal(s2.netPayout, 12.88);
+
+  const s3 = parseTbankEmailSummary(
+    'Реестр платежей за 04.12.2026',
+    'Сумма всех операций: 1 000.00 руб.\nКомиссия банка: 30.00 руб.\nУдержания (возвраты, чарджбэки и др.): 200.00 руб.',
+  );
+  assert.ok(s3);
+  assert.equal(s3.netPayout, 770);
+  assert.equal(s3.refundCount, 1);
 });

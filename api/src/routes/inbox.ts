@@ -10,6 +10,7 @@ import { serveInboxFile } from '../lib/inbox-file';
 
 import { backfillYandexReports } from '../lib/yandex-pay-sale';
 import { backfillTbankRegisters } from '../lib/tbank-register';
+import { backfillFinanceFeeds } from '../lib/email-finance-feeds';
 
 const inbox = new Hono<{ Bindings: Env }>();
 
@@ -50,6 +51,42 @@ inbox.get('/tbank-registers', async (c) => {
     return ok(c, { registers: res.results ?? [] });
   } catch (e) {
     return fail(c, 500, [{ code: 'tbank_registers_error', message: e instanceof Error ? e.message : String(e) }]);
+  }
+});
+
+// POST /api/inbox/backfill-finance-feeds — ingest Detmir, Wio VAT, and VN e-invoice/SPX feeds.
+inbox.post('/backfill-finance-feeds', async (c) => {
+  try {
+    const body = await c.req.json<{ days?: number }>().catch(() => ({}));
+    const res = await backfillFinanceFeeds(c.env, body?.days ?? 60);
+    return ok(c, res);
+  } catch (e) {
+    return fail(c, 500, [{ code: 'backfill_finance_feeds_error', message: e instanceof Error ? e.message : String(e) }]);
+  }
+});
+
+// GET /api/inbox/finance-feeds — list ingested Detmir / Wio VAT / VN finance feeds.
+inbox.get('/finance-feeds', async (c) => {
+  try {
+    const entity = c.req.query('entity')?.trim().toUpperCase();
+    const source = c.req.query('source')?.trim();
+    const conds: string[] = [];
+    const binds: string[] = [];
+    if (entity) { conds.push('entity_code = ?'); binds.push(entity); }
+    if (source) { conds.push('source_key = ?'); binds.push(source); }
+    const where = conds.length ? `WHERE ${conds.join(' AND ')}` : '';
+    const rowsRes = await c.env.DB.prepare(
+      `SELECT * FROM email_finance_feeds ${where} ORDER BY email_date DESC, created_at DESC LIMIT 100`
+    ).bind(...binds).all();
+    const countsRes = await c.env.DB.prepare(
+      `SELECT source_key, entity_code, COUNT(*) AS cnt FROM email_finance_feeds GROUP BY source_key, entity_code`
+    ).all();
+    return ok(c, {
+      feeds: rowsRes.results ?? [],
+      counts_by_source: countsRes.results ?? [],
+    });
+  } catch (e) {
+    return fail(c, 500, [{ code: 'finance_feeds_error', message: e instanceof Error ? e.message : String(e) }]);
   }
 });
 

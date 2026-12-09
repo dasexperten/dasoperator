@@ -21,6 +21,7 @@ import { callGeminiPdf } from './gemini';
 import { callPro } from './llm';
 import { createDailySaleFromYandexCsv } from './yandex-pay-sale';
 import { decodeCsvBytes, ingestTbankRegisterCsv, ingestTbankRegisterSummary, parseTbankEmailSummary } from './tbank-register';
+import { backfillFinanceFeeds } from './email-finance-feeds';
 
 const EMAILER_BRIDGE = 'https://emailer-bridge.dasexperten.workers.dev/';
 const R2_PUBLIC_BASE = 'https://pub-0e2fb2d28ea9408bbaa1bdd64b3bf256.r2.dev/';
@@ -668,6 +669,13 @@ export async function runInboxIngestion(env: Env): Promise<IngestionStats> {
     } catch (e) {
       console.error('[inbox-cron] failed to send summary email:', e);
     }
+  }
+
+  try {
+    const ff = await backfillFinanceFeeds(env, 7);
+    console.log(`[inbox-cron] finance-feeds synced: scanned=${ff.threads_scanned}, matched=${ff.matched}, ingested=${ff.ingested}, pdfs=${ff.pdfs_stored}`);
+  } catch (e) {
+    console.error('[inbox-cron] finance-feeds sync failed:', e);
   }
 
   return stats;

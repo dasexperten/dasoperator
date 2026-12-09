@@ -20,6 +20,7 @@ import { callAnthropicRaw } from './anthropic';
 import { callGeminiPdf } from './gemini';
 import { callPro } from './llm';
 import { createDailySaleFromYandexCsv } from './yandex-pay-sale';
+import { decodeCsvBytes, ingestTbankRegisterCsv } from './tbank-register';
 
 const EMAILER_BRIDGE = 'https://emailer-bridge.dasexperten.workers.dev/';
 const R2_PUBLIC_BASE = 'https://pub-0e2fb2d28ea9408bbaa1bdd64b3bf256.r2.dev/';
@@ -51,7 +52,7 @@ const isSheetMime = (m: string | undefined) => SHEET_MIMES.has((m || '').toLower
 //   - Both PDF and TXT attachments accepted (bkmsk often sends .txt outputs).
 //   - Auto-reject rules are bypassed; everything lands as needs_review.
 //   - Notes prefixed with [WATCHLIST: <sender>].
-const WATCHLIST_SENDERS = ['253@bkmsk.ru', 'zukonar@mail.ru', 'buh2@inter-freight.ru', 'sales5@inter-vostok.ru', 'iampanchenko@mail.ru', 'finance@pay.yandex.ru'];
+const WATCHLIST_SENDERS = ['253@bkmsk.ru', 'zukonar@mail.ru', 'buh2@inter-freight.ru', 'sales5@inter-vostok.ru', 'iampanchenko@mail.ru', 'finance@pay.yandex.ru', 'oplata@tbank.ru'];
 const WATCHLIST_WINDOW_DAYS = 30;
 
 // Hard cap on how many PDFs Step 3 processes per ingestion run. Each Claude
@@ -373,7 +374,7 @@ export async function runInboxIngestion(env: Env): Promise<IngestionStats> {
       if (mt === 'application/pdf') {
         text = await extractPdfText(buf);
       } else if (mt === 'text/plain' || isCsvLike) {
-        text = new TextDecoder('utf-8', { fatal: false }).decode(buf).slice(0, 50000);
+        text = decodeCsvBytes(buf).slice(0, 50000);
       }
 
       // Classify: for PDFs use Claude vision first (reads tabular invoice
@@ -466,6 +467,28 @@ export async function runInboxIngestion(env: Env): Promise<IngestionStats> {
           }
         } catch (ySaleErr) {
           console.error(`[inbox-cron] yandex daily-sale failed for ${invId}:`, ySaleErr);
+        }
+      }
+
+      const isTbankRegister = fromAddr.includes('oplata@tbank.ru')
+        || (c.watchlist_sender || '').toLowerCase() === 'oplata@tbank.ru';
+      if (isTbankRegister && text) {
+        try {
+          const reg = await ingestTbankRegisterCsv(env, invId, text, c.filename, {
+            threadId: c.thread_id,
+            r2Key: c.r2_key,
+          });
+          if (reg) {
+            item.auto_attached_to = reg.operationReference || `TBANK-REG-${reg.reportDate}`;
+            item.amount = reg.netPayout;
+            item.currency = 'RUB';
+            console.log(`[inbox-cron] tbank register ${reg.reportDate} (${reg.orderCount} orders, net ${reg.netPayout} RUB) for ${invId}`);
+            stats.auto_attached++;
+            stats.invoices_added.push(item);
+            continue;
+          }
+        } catch (tbErr) {
+          console.error(`[inbox-cron] tbank register ingest failed for ${invId}:`, tbErr);
         }
       }
 

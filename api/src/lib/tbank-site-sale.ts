@@ -68,7 +68,17 @@ async function rebuildOneMonth(env: Env, y: number, m: number): Promise<TbankMon
 
   const total = Math.round(orders.reduce((s, o) => s + (o.total_rub || 0), 0) * 100) / 100;
   const nowTs = Math.floor(Date.now() / 1000);
-  const note = `[T-BANK — dasexperten.ru monthly] T-Kassa — ${ym} — ${orders.length} paid orders, total ${total.toFixed(2)} RUB`;
+  let note = `[T-BANK — dasexperten.ru monthly] T-Kassa — ${ym} — ${orders.length} paid orders, total ${total.toFixed(2)} RUB`;
+  try {
+    const reg = await env.DB.prepare(
+      `SELECT COUNT(*) AS days, COALESCE(SUM(gross_amount), 0) AS gross,
+              COALESCE(SUM(total_commission), 0) AS fee, COALESCE(SUM(net_payout), 0) AS net
+         FROM tbank_acquiring_registers WHERE month_key = ?`
+    ).bind(ym).first<{ days: number; gross: number; fee: number; net: number }>();
+    if (reg && reg.days > 0) {
+      note += ` · reg ${reg.days}d: gross ${reg.gross.toFixed(2)}, fee ${reg.fee.toFixed(2)}, net ${reg.net.toFixed(2)} RUB`;
+    }
+  } catch { /* table may not exist before migration */ }
 
   // Latest order of the month; a month whose orders all fell away keeps its last day.
   const lastOrder = orders.length ? Math.floor(Date.parse(orders[orders.length - 1]!.paid_at) / 1000) : NaN;

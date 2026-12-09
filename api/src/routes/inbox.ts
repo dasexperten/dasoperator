@@ -9,6 +9,7 @@ import { reconcileInboxRowAgainstBankTx } from '../lib/invoice-amount-reconcile'
 import { serveInboxFile } from '../lib/inbox-file';
 
 import { backfillYandexReports } from '../lib/yandex-pay-sale';
+import { backfillTbankRegisters } from '../lib/tbank-register';
 
 const inbox = new Hono<{ Bindings: Env }>();
 
@@ -22,6 +23,33 @@ inbox.post('/backfill-yandex', async (c) => {
     return ok(c, res);
   } catch (e) {
     return fail(c, 500, [{ code: 'backfill_error', message: e instanceof Error ? e.message : String(e) }]);
+  }
+});
+
+// POST /api/inbox/backfill-tbank — ingest daily oplata@tbank.ru CSV registers.
+inbox.post('/backfill-tbank', async (c) => {
+  try {
+    const body = await c.req.json<{ days?: number }>().catch(() => ({}));
+    const res = await backfillTbankRegisters(c.env, body?.days ?? 60);
+    return ok(c, res);
+  } catch (e) {
+    return fail(c, 500, [{ code: 'backfill_tbank_error', message: e instanceof Error ? e.message : String(e) }]);
+  }
+});
+
+// GET /api/inbox/tbank-registers — list ingested T-Bank daily acquiring registers.
+inbox.get('/tbank-registers', async (c) => {
+  try {
+    const month = c.req.query('month')?.trim();
+    const sql = month
+      ? `SELECT * FROM tbank_acquiring_registers WHERE month_key = ? ORDER BY report_date DESC LIMIT 90`
+      : `SELECT * FROM tbank_acquiring_registers ORDER BY report_date DESC LIMIT 90`;
+    const res = month
+      ? await c.env.DB.prepare(sql).bind(month).all()
+      : await c.env.DB.prepare(sql).all();
+    return ok(c, { registers: res.results ?? [] });
+  } catch (e) {
+    return fail(c, 500, [{ code: 'tbank_registers_error', message: e instanceof Error ? e.message : String(e) }]);
   }
 });
 

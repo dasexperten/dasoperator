@@ -1,0 +1,516 @@
+// =============================================================================
+// T-Bank (T-Kassa) daily acquiring register ingestion (oplata@tbank.ru)
+// -----------------------------------------------------------------------------
+// Parses Windows-1251 semicolon-delimited CSVs ("Реестр платежей за DD.MM.YYYY"),
+// persists daily summary + per-order fee rows (without customer PII or card
+// numbers), reconciles against incoming T-Bank transfers in bank_transactions,
+// and links to the monthly TBANK-YYYYMM operation owned by tbank-site-sale.ts.
+// =============================================================================
+
+import type { Env } from '../types';
+
+const TBANK_PARTNER_ID = 'tbank';
+const TBANK_INN = '7710140679';
+const BANK_MATCH_TOLERANCE = 0.01;
+const BANK_MATCH_WINDOW_SEC = 7 * 86400;
+
+export interface TbankRegisterRow {
+  orderNumber: string;
+  paymentId: string | null;
+  rrn: string | null;
+  paymentSystem: string | null;
+  opType: string;
+  opDate: string | null;       // YYYY-MM-DD
+  transferDate: string | null; // YYYY-MM-DD
+  grossAmount: number;
+  bankCommission: number;
+  fiscalCommission: number;
+  netAmount: number;
+}
+
+export interface ParsedTbankRegister {
+  reportDate: string;          // YYYY-MM-DD
+  transferDate: string | null; // YYYY-MM-DD
+  monthKey: string;            // YYYY-MM
+  orderCount: number;
+  refundCount: number;
+  grossAmount: number;
+  bankCommission: number;
+  fiscalCommission: number;
+  totalCommission: number;
+  netPayout: number;
+  rows: TbankRegisterRow[];
+}
+
+export interface TbankRegisterIngestResult {
+  registerId: string;
+  reportDate: string;
+  monthKey: string;
+  orderCount: number;
+  refundCount: number;
+  grossAmount: number;
+  bankCommission: number;
+  fiscalCommission: number;
+  totalCommission: number;
+  netPayout: number;
+  operationId: string | null;
+  operationReference: string | null;
+  matchedBankTxId: string | null;
+}
+
+export interface TbankBackfillResult {
+  reports_found: number;
+  registers_ingested: number;
+  bank_txs_matched: number;
+  details: Array<{
+    reportDate: string;
+    orders: number;
+    refunds: number;
+    gross: number;
+    commission: number;
+    net: number;
+    matchedBankTxId: string | null;
+  }>;
+}
+
+const round2 = (n: number): number => Math.round(n * 100) / 100;
+
+/** Decode CSV bytes as UTF-8 when valid, falling back to Windows-1251. */
+export function decodeCsvBytes(buf: Uint8Array): string {
+  try {
+    return new TextDecoder('utf-8', { fatal: true, ignoreBOM: false }).decode(buf);
+  } catch {
+    return new TextDecoder('windows-1251', { fatal: false, ignoreBOM: false }).decode(buf);
+  }
+}
+
+function parseRuNumber(raw: string | undefined): number {
+  if (!raw) return 0;
+  const cleaned = raw.replace(/\u00A0/g, '').replace(/\s/g, '').replace(',', '.').trim();
+  const n = parseFloat(cleaned);
+  return Number.isFinite(n) ? n : 0;
+}
+
+function parseRuDateToIso(raw: string | undefined): string | null {
+  const s = (raw || '').trim();
+  const m = s.match(/^(\d{2})\.(\d{2})\.(\d{4})$/);
+  if (m) return `${m[3]}-${m[2]}-${m[1]}`;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+  return null;
+}
+
+function deriveReportDate(filename: string, metadataDate: string | null, firstOpDate: string | null): string {
+  const isoMatch = (filename || '').match(/(\d{4})-(\d{2})-(\d{2})/);
+  if (isoMatch) return `${isoMatch[1]}-${isoMatch[2]}-${isoMatch[3]}`;
+  const compactMatch = (filename || '').match(/(\d{4})(\d{2})(\d{2})\.csv$/i);
+  if (compactMatch) return `${compactMatch[1]}-${compactMatch[2]}-${compactMatch[3]}`;
+  if (metadataDate) return metadataDate;
+  if (firstOpDate) return firstOpDate;
+  return new Date().toISOString().slice(0, 10);
+}
+
+/** Parse a T-Kassa acquiring register CSV into daily totals and sanitized order rows. */
+export function parseTbankRegisterCsv(text: string, filename: string): ParsedTbankRegister {
+  const lines = text
+    .replace(/^\uFEFF/, '')
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l.length > 0);
+
+  let headerIdx = lines.findIndex((l) => l.includes('Номер заказа') && l.includes('Сумма операции'));
+  if (headerIdx === -1) {
+    return {
+      reportDate: deriveReportDate(filename, null, null),
+      transferDate: null,
+      monthKey: deriveReportDate(filename, null, null).slice(0, 7),
+      orderCount: 0,
+      refundCount: 0,
+      grossAmount: 0,
+      bankCommission: 0,
+      fiscalCommission: 0,
+      totalCommission: 0,
+      netPayout: 0,
+      rows: [],
+    };
+  }
+
+  let metadataDate: string | null = null;
+  if (headerIdx > 0) {
+    const metaCols = lines[0]!.split(';');
+    metadataDate = parseRuDateToIso(metaCols[1]);
+  }
+
+  const headers = lines[headerIdx]!.split(';').map((h) => h.trim());
+  const colIdx = (namePart: string, fallback: number): number => {
+    const found = headers.findIndex((h) => h.toLowerCase().includes(namePart.toLowerCase()));
+    return found >= 0 ? found : fallback;
+  };
+
+  const idxPs = colIdx('ПС', 2);
+  const idxOrder = colIdx('Номер заказа', 3);
+  const idxOpDate = colIdx('Дата операции', 4);
+  const idxTransferDate = colIdx('Дата перечисления', 10);
+  const idxGross = colIdx('Сумма операции', 11);
+  const idxBankFee = colIdx('Комиссия Банка', 12);
+  const idxFiscalFee = colIdx('Комиссия за фискализацию', 13);
+  const idxNet = colIdx('К перечислению', 14);
+  const idxOpType = colIdx('Тип операции', 15);
+  const idxRrn = colIdx('RRN', 16);
+  const idxPaymentId = colIdx('Payment ID', 17);
+
+  const rows: TbankRegisterRow[] = [];
+  let orderCount = 0;
+  let refundCount = 0;
+  let grossAmount = 0;
+  let bankCommission = 0;
+  let fiscalCommission = 0;
+  let netPayout = 0;
+  let firstOpDate: string | null = null;
+  let firstTransferDate: string | null = null;
+
+  for (const line of lines.slice(headerIdx + 1)) {
+    const cols = line.split(';');
+    if (cols.length < 15) continue;
+
+    const orderNumber = (cols[idxOrder] || '').trim();
+    if (!orderNumber) continue;
+
+    const opType = (cols[idxOpType] || 'Debit').trim();
+    const opDate = parseRuDateToIso(cols[idxOpDate]);
+    const transferDate = parseRuDateToIso(cols[idxTransferDate]);
+    if (!firstOpDate && opDate) firstOpDate = opDate;
+    if (!firstTransferDate && transferDate) firstTransferDate = transferDate;
+
+    const gross = round2(parseRuNumber(cols[idxGross]));
+    const bankFee = round2(parseRuNumber(cols[idxBankFee]));
+    const fiscalFee = round2(parseRuNumber(cols[idxFiscalFee]));
+    const net = round2(parseRuNumber(cols[idxNet]));
+
+    const isRefund = /refund|credit|reverse|возврат/i.test(opType);
+    if (isRefund) {
+      refundCount += 1;
+    } else {
+      orderCount += 1;
+    }
+
+    grossAmount += gross;
+    bankCommission += bankFee;
+    fiscalCommission += fiscalFee;
+    netPayout += net;
+
+    rows.push({
+      orderNumber,
+      paymentId: (cols[idxPaymentId] || '').trim() || null,
+      rrn: (cols[idxRrn] || '').trim() || null,
+      paymentSystem: (cols[idxPs] || '').trim() || null,
+      opType,
+      opDate,
+      transferDate,
+      grossAmount: gross,
+      bankCommission: bankFee,
+      fiscalCommission: fiscalFee,
+      netAmount: net,
+    });
+  }
+
+  const reportDate = deriveReportDate(filename, metadataDate, firstOpDate);
+  const roundedBankFee = round2(bankCommission);
+  const roundedFiscalFee = round2(fiscalCommission);
+
+  return {
+    reportDate,
+    transferDate: firstTransferDate,
+    monthKey: reportDate.slice(0, 7),
+    orderCount,
+    refundCount,
+    grossAmount: round2(grossAmount),
+    bankCommission: roundedBankFee,
+    fiscalCommission: roundedFiscalFee,
+    totalCommission: round2(roundedBankFee + roundedFiscalFee),
+    netPayout: round2(netPayout),
+    rows,
+  };
+}
+
+async function matchTbankBankInflow(
+  env: Env,
+  operationId: string | null,
+  netPayout: number,
+  anchorDate: string,
+): Promise<string | null> {
+  if (!operationId || netPayout <= 0) return null;
+
+  const netCents = Math.round(netPayout * 100);
+  const lo = Math.floor(netCents * (1 - BANK_MATCH_TOLERANCE));
+  const hi = Math.ceil(netCents * (1 + BANK_MATCH_TOLERANCE));
+  const anchorTs = Math.floor(new Date(`${anchorDate}T00:00:00Z`).getTime() / 1000);
+  const tsMin = anchorTs - BANK_MATCH_WINDOW_SEC;
+  const tsMax = anchorTs + BANK_MATCH_WINDOW_SEC;
+
+  const tx = await env.DB.prepare(
+    `SELECT id
+       FROM bank_transactions
+      WHERE contragent_inn = ? AND direction = 'incoming'
+        AND deleted_at IS NULL AND matched_operation_id IS NULL
+        AND amount BETWEEN ? AND ?
+        AND executed_at BETWEEN ? AND ?
+      ORDER BY ABS(amount - ?) ASC, ABS(executed_at - ?) ASC
+      LIMIT 1`
+  ).bind(TBANK_INN, lo, hi, tsMin, tsMax, netCents, anchorTs).first<{ id: string }>();
+
+  if (!tx) return null;
+
+  const now = Math.floor(Date.now() / 1000);
+  await env.DB.prepare(
+    `UPDATE bank_transactions
+        SET matched_operation_id = ?, matched_at = ?,
+            match_method = 'matched_by_tbank_register', matched_by = 'system_auto', updated_at = ?
+      WHERE id = ? AND matched_operation_id IS NULL`
+  ).bind(operationId, now, now, tx.id).run();
+
+  return tx.id;
+}
+
+/** Persist a T-Bank daily acquiring register and reconcile it against TBANK-YYYYMM + bank_transactions. */
+export async function ingestTbankRegisterCsv(
+  env: Env,
+  invId: string,
+  csvText: string,
+  filename: string,
+  meta?: { threadId?: string; r2Key?: string },
+): Promise<TbankRegisterIngestResult | null> {
+  const parsed = parseTbankRegisterCsv(csvText, filename);
+  if (parsed.rows.length === 0) {
+    console.log(`[tbank-register] no rows parsed from ${filename} (inbox ${invId})`);
+    return null;
+  }
+
+  const now = Math.floor(Date.now() / 1000);
+  const operationReference = `TBANK-${parsed.monthKey.replace('-', '')}`;
+  const op = await env.DB.prepare(
+    `SELECT id FROM operations WHERE reference = ? AND deleted_at IS NULL LIMIT 1`
+  ).bind(operationReference).first<{ id: string }>();
+  const operationId = op?.id ?? null;
+
+  const existingReg = await env.DB.prepare(
+    `SELECT id, matched_bank_tx_id FROM tbank_acquiring_registers WHERE report_date = ? LIMIT 1`
+  ).bind(parsed.reportDate).first<{ id: string; matched_bank_tx_id: string | null }>();
+
+  const registerId = existingReg?.id ?? `tbreg_${parsed.reportDate.replace(/-/g, '')}`;
+
+  if (existingReg) {
+    await env.DB.prepare(
+      `UPDATE tbank_acquiring_registers
+          SET transfer_date = ?, month_key = ?, filename = ?,
+              gmail_thread_id = COALESCE(?, gmail_thread_id),
+              invoice_inbox_id = ?,
+              r2_key = COALESCE(?, r2_key),
+              order_count = ?, refund_count = ?,
+              gross_amount = ?, bank_commission = ?, fiscal_commission = ?,
+              total_commission = ?, net_payout = ?,
+              operation_id = COALESCE(?, operation_id),
+              updated_at = ?
+        WHERE id = ?`
+    ).bind(
+      parsed.transferDate, parsed.monthKey, filename,
+      meta?.threadId ?? null, invId, meta?.r2Key ?? null,
+      parsed.orderCount, parsed.refundCount,
+      parsed.grossAmount, parsed.bankCommission, parsed.fiscalCommission,
+      parsed.totalCommission, parsed.netPayout,
+      operationId, now, registerId,
+    ).run();
+  } else {
+    await env.DB.prepare(
+      `INSERT INTO tbank_acquiring_registers (
+         id, report_date, transfer_date, month_key, filename,
+         gmail_thread_id, invoice_inbox_id, r2_key,
+         order_count, refund_count, gross_amount, bank_commission,
+         fiscal_commission, total_commission, net_payout, currency,
+         operation_id, matched_bank_tx_id, created_at, updated_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'RUB', ?, NULL, ?, ?)`
+    ).bind(
+      registerId, parsed.reportDate, parsed.transferDate, parsed.monthKey, filename,
+      meta?.threadId ?? null, invId, meta?.r2Key ?? null,
+      parsed.orderCount, parsed.refundCount, parsed.grossAmount, parsed.bankCommission,
+      parsed.fiscalCommission, parsed.totalCommission, parsed.netPayout,
+      operationId, now, now,
+    ).run();
+  }
+
+  await env.DB.prepare(`DELETE FROM tbank_acquiring_rows WHERE register_id = ?`).bind(registerId).run();
+
+  const rowStmts = parsed.rows.map((r, idx) => env.DB.prepare(
+    `INSERT INTO tbank_acquiring_rows (
+       id, register_id, report_date, month_key, order_number,
+       payment_id, rrn, payment_system, op_type, op_date, transfer_date,
+       gross_amount, bank_commission, fiscal_commission, net_amount, created_at
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  ).bind(
+    `tbrow_${registerId}_${idx}`, registerId, parsed.reportDate, parsed.monthKey, r.orderNumber,
+    r.paymentId, r.rrn, r.paymentSystem, r.opType, r.opDate, r.transferDate,
+    r.grossAmount, r.bankCommission, r.fiscalCommission, r.netAmount, now,
+  ));
+  for (let i = 0; i < rowStmts.length; i += 50) {
+    await env.DB.batch(rowStmts.slice(i, i + 50));
+  }
+
+  let matchedBankTxId = existingReg?.matched_bank_tx_id ?? null;
+  if (!matchedBankTxId) {
+    try {
+      matchedBankTxId = await matchTbankBankInflow(
+        env,
+        operationId,
+        parsed.netPayout,
+        parsed.transferDate || parsed.reportDate,
+      );
+      if (matchedBankTxId) {
+        await env.DB.prepare(
+          `UPDATE tbank_acquiring_registers SET matched_bank_tx_id = ?, updated_at = ? WHERE id = ?`
+        ).bind(matchedBankTxId, now, registerId).run();
+      }
+    } catch (matchErr) {
+      console.error(`[tbank-register] bank match failed for ${parsed.reportDate}:`, matchErr);
+    }
+  }
+
+  await env.DB.prepare(
+    `UPDATE invoice_inbox
+        SET status = 'auto_created',
+            classification = 'sale_payment',
+            matched_partner_id = ?,
+            created_operation_id = COALESCE(?, created_operation_id),
+            extracted_amount = COALESCE(extracted_amount, ?),
+            extracted_currency = COALESCE(extracted_currency, 'RUB'),
+            resolved_at = ?
+      WHERE id = ?`
+  ).bind(TBANK_PARTNER_ID, operationId, parsed.netPayout, now, invId).run();
+
+  console.log(
+    `[tbank-register] ingested ${parsed.reportDate}: ${parsed.orderCount} orders, ${parsed.refundCount} refunds, gross ${parsed.grossAmount}, fee ${parsed.totalCommission}, net ${parsed.netPayout} RUB`,
+  );
+
+  return {
+    registerId,
+    reportDate: parsed.reportDate,
+    monthKey: parsed.monthKey,
+    orderCount: parsed.orderCount,
+    refundCount: parsed.refundCount,
+    grossAmount: parsed.grossAmount,
+    bankCommission: parsed.bankCommission,
+    fiscalCommission: parsed.fiscalCommission,
+    totalCommission: parsed.totalCommission,
+    netPayout: parsed.netPayout,
+    operationId,
+    operationReference: op ? operationReference : null,
+    matchedBankTxId,
+  };
+}
+
+async function callEmailerTB(env: Env, body: Record<string, unknown>): Promise<any> {
+  const r = await (env as any).EMAILER.fetch('https://emailer/', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(60_000),
+  });
+  return r.json();
+}
+
+async function fetchCsvTextTB(env: Env, r2Url: string): Promise<string | null> {
+  const key = r2Url.includes('.r2.dev/') ? r2Url.split('.r2.dev/')[1]! : r2Url;
+  try {
+    const obj = await env.DOCS.get(key);
+    if (obj) {
+      const buf = new Uint8Array(await obj.arrayBuffer());
+      return decodeCsvBytes(buf);
+    }
+  } catch { /* fallback to HTTP */ }
+  try {
+    const r = await fetch(r2Url);
+    if (!r.ok) return null;
+    const buf = new Uint8Array(await r.arrayBuffer());
+    return decodeCsvBytes(buf);
+  } catch {
+    return null;
+  }
+}
+
+/** Backfill recent oplata@tbank.ru CSV registries from Gmail into D1. */
+export async function backfillTbankRegisters(env: Env, days = 60): Promise<TbankBackfillResult> {
+  const find = await callEmailerTB(env, {
+    action: 'find',
+    query: `from:oplata@tbank.ru has:attachment newer_than:${days}d`,
+    max_results: 60,
+    skip_attachments: true,
+  });
+  const threads: any[] = find?.threads || [];
+
+  const result: TbankBackfillResult = {
+    reports_found: 0,
+    registers_ingested: 0,
+    bank_txs_matched: 0,
+    details: [],
+  };
+
+  for (const t of threads) {
+    for (const meta of (t.attachments_meta || [])) {
+      const fn = String(meta.filename || '');
+      const isCsv = (meta.mime_type || '').toLowerCase().includes('csv') || fn.toLowerCase().endsWith('.csv');
+      if (!isCsv) continue;
+      result.reports_found++;
+
+      let dl: any = null;
+      try {
+        dl = await callEmailerTB(env, {
+          action: 'download_attachment',
+          message_id: meta.message_id,
+          attachment_name: fn,
+        });
+      } catch { continue; }
+      if (!dl || !dl.success || !dl.r2_url) continue;
+
+      const csvText = await fetchCsvTextTB(env, dl.r2_url);
+      if (!csvText) continue;
+
+      const r2Key = dl.r2_url.includes('.r2.dev/') ? dl.r2_url.split('.r2.dev/')[1] : dl.r2_url;
+      const invId = `tbbackfill_${meta.message_id}`;
+      try {
+        await env.DB.prepare(
+          `INSERT OR IGNORE INTO invoice_inbox
+             (id, source_type, gmail_message_id, gmail_thread_id, email_from, email_subject,
+              attachment_filename, attachment_r2_key, attachment_content_type,
+              classification, status, created_at)
+           VALUES (?, 'gmail', ?, ?, 'oplata@tbank.ru', 'Реестр платежей',
+              ?, ?, 'text/csv', 'sale_payment', 'queued', ?)`
+        ).bind(
+          invId,
+          meta.message_id,
+          t.thread_id || meta.message_id,
+          fn,
+          r2Key,
+          Math.floor(Date.now() / 1000),
+        ).run();
+      } catch { /* exists */ }
+
+      const reg = await ingestTbankRegisterCsv(env, invId, csvText, fn, {
+        threadId: t.thread_id || meta.message_id,
+        r2Key,
+      });
+      if (!reg) continue;
+
+      result.registers_ingested++;
+      if (reg.matchedBankTxId) result.bank_txs_matched++;
+      result.details.push({
+        reportDate: reg.reportDate,
+        orders: reg.orderCount,
+        refunds: reg.refundCount,
+        gross: reg.grossAmount,
+        commission: reg.totalCommission,
+        net: reg.netPayout,
+        matchedBankTxId: reg.matchedBankTxId,
+      });
+    }
+  }
+
+  return result;
+}

@@ -503,6 +503,14 @@ export async function backfillTbankRegisters(env: Env, days = 60): Promise<Tbank
 
   for (const t of threads) {
     const threadId = String(t.thread_id || '');
+    const subject = String(t.subject || '');
+    if (/реестр пополнений/i.test(subject)) continue;
+    if (threadId) {
+      const already = await env.DB.prepare(
+        `SELECT 1 FROM tbank_acquiring_registers WHERE gmail_thread_id = ? LIMIT 1`
+      ).bind(threadId).first();
+      if (already) continue;
+    }
     let handledInThread = 0;
 
     for (const att of (t.attachments_resolved || [])) {
@@ -578,6 +586,7 @@ export async function backfillTbankRegisters(env: Env, days = 60): Promise<Tbank
         for (const att of (m?.attachments_resolved || [])) await handleItem(msgId, att);
         for (const att of (m?.attachments_meta || [])) await handleItem(msgId, att);
         for (const att of (m?.attachments || [])) await handleItem(msgId, att);
+        for (const att of (m?.attachment_names || [])) await handleItem(msgId, att);
       }
       for (const att of (thr?.attachments_meta || [])) await handleItem(threadId, att);
       for (const att of (thr?.attachments || [])) await handleItem(threadId, att);
@@ -589,7 +598,7 @@ export async function backfillTbankRegisters(env: Env, days = 60): Promise<Tbank
           thr_keys: Object.keys(thr || {}),
           msg_count: (thr?.messages || []).length,
           first_msg_keys: firstMsg ? Object.keys(firstMsg) : [],
-          first_msg_attachments: firstMsg?.attachments ?? firstMsg?.attachments_meta ?? null,
+          first_msg_attachments: firstMsg?.attachment_names ?? firstMsg?.attachments ?? firstMsg?.attachments_meta ?? null,
         };
       }
     }

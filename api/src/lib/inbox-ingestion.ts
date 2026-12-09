@@ -342,6 +342,7 @@ export async function runInboxIngestion(env: Env): Promise<IngestionStats> {
             ...(m?.attachments_resolved || []),
             ...(m?.attachments_meta || []),
             ...(m?.attachments || []),
+            ...(m?.attachment_names || []),
           ];
           for (const rawAtt of items) {
             const fn = typeof rawAtt === 'string'

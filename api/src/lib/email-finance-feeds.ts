@@ -13,14 +13,20 @@ export type FinanceFeedSourceKey =
   | 'wio_vat_statement'
   | 'lazada_vn_einvoice'
   | 'adtima_vn_einvoice'
-  | 'spx_vn_return_act';
+  | 'spx_vn_return_act'
+  | 'saas_anthropic_receipt'
+  | 'saas_stripe_receipt'
+  | 'saas_canva_invoice'
+  | 'ads_meta_receipt'
+  | 'saas_vendor_invoice';
 
 export type FinanceFeedEntity = 'DEE' | 'DEI' | 'DEASEAN';
+export type FinanceFeedCurrency = 'RUB' | 'AED' | 'VND' | 'USD' | 'EUR';
 
 export interface ClassifiedFinanceFeed {
   sourceKey: FinanceFeedSourceKey;
   entityCode: FinanceFeedEntity;
-  currency: 'RUB' | 'AED' | 'VND';
+  currency: FinanceFeedCurrency;
   periodKey: string | null;
   docNumber: string | null;
   amount: number | null;
@@ -68,6 +74,38 @@ function parseAmountToken(raw: string | undefined): number | null {
 function extractAddress(from: string): string {
   const m = (from || '').match(/<([^>]+)>/);
   return (m ? m[1]! : from || '').trim().toLowerCase();
+}
+
+function extractMoney(
+  text: string,
+  defaultCurrency: FinanceFeedCurrency = 'USD',
+): { amount: number | null; currency: FinanceFeedCurrency } {
+  const t = text || '';
+  const usdPrefix = t.match(/(?:US\$|\$|USD\s+)([\d\s,]+(?:\.\d{1,2})?)/i);
+  if (usdPrefix) return { amount: parseAmountToken(usdPrefix[1]), currency: 'USD' };
+
+  const eurPrefix = t.match(/(?:€|EUR\s+)([\d\s.,]+)/i);
+  if (eurPrefix) return { amount: parseAmountToken(eurPrefix[1]), currency: 'EUR' };
+
+  const eurSuffix = t.match(/([\d\s.,]+)\s*(?:€|EUR)\b/i);
+  if (eurSuffix) return { amount: parseAmountToken(eurSuffix[1]), currency: 'EUR' };
+
+  const rubMatch = t.match(/([\d\s.,]+)\s*(?:₽|руб\.?|RUB)\b/i);
+  if (rubMatch) return { amount: parseAmountToken(rubMatch[1]), currency: 'RUB' };
+
+  const aedMatch = t.match(/(?:AED\s+([\d\s.,]+)|([\d\s.,]+)\s*AED\b)/i);
+  if (aedMatch) return { amount: parseAmountToken(aedMatch[1] || aedMatch[2]), currency: 'AED' };
+
+  return { amount: null, currency: defaultCurrency };
+}
+
+function extractOpexDocNumber(subject: string, body: string): string | null {
+  const combined = `${subject}\n${body}`;
+  const hashMatch = combined.match(/#([0-9A-Z-]*\d[0-9A-Z-]{3,})/i);
+  if (hashMatch) return hashMatch[1]!;
+  const invMatch = combined.match(/Invoice(?:[ \t]+No\.?|[ \t]*#|[ \t]*:|[ \t]+)([0-9A-Z-]*\d[0-9A-Z-]{3,})/i);
+  if (invMatch) return invMatch[1]!;
+  return null;
 }
 
 /** Classify a Gmail thread/message into one of the 6 finance feeds, or null if non-finance/promo. */
@@ -177,6 +215,82 @@ export function classifyFinanceFeedEmail(
     };
   }
 
+  // 4. SaaS / AI / Cloud / Ads OPEX receipts & invoices
+  const periodMonth = fallbackDate ? fallbackDate.slice(0, 7) : null;
+  const combinedText = `${subj}\n${body}`;
+
+  if (sender.includes('invoice+statements@mail.anthropic.com') && /receipt|invoice/i.test(subj)) {
+    const money = extractMoney(combinedText, 'USD');
+    return {
+      sourceKey: 'saas_anthropic_receipt',
+      entityCode: 'DEI',
+      currency: money.currency,
+      periodKey: periodMonth,
+      docNumber: extractOpexDocNumber(subj, body),
+      amount: money.amount,
+      vatAmount: null,
+    };
+  }
+
+  if (sender.endsWith('@stripe.com') && /receipt|invoice/i.test(subj)) {
+    const money = extractMoney(combinedText, 'USD');
+    return {
+      sourceKey: 'saas_stripe_receipt',
+      entityCode: 'DEI',
+      currency: money.currency,
+      periodKey: periodMonth,
+      docNumber: extractOpexDocNumber(subj, body),
+      amount: money.amount,
+      vatAmount: null,
+    };
+  }
+
+  if (sender.includes('no-reply@account.canva.com') && /invoice|receipt/i.test(subj)) {
+    const money = extractMoney(combinedText, 'USD');
+    return {
+      sourceKey: 'saas_canva_invoice',
+      entityCode: 'DEI',
+      currency: money.currency,
+      periodKey: periodMonth,
+      docNumber: extractOpexDocNumber(subj, body),
+      amount: money.amount,
+      vatAmount: null,
+    };
+  }
+
+  if (sender.includes('business-updates.facebook.com') && /квитанция об оплате|payment receipt/i.test(subj)) {
+    const money = extractMoney(combinedText, 'USD');
+    return {
+      sourceKey: 'ads_meta_receipt',
+      entityCode: 'DEI',
+      currency: money.currency,
+      periodKey: periodMonth,
+      docNumber: extractOpexDocNumber(subj, body),
+      amount: money.amount,
+      vatAmount: null,
+    };
+  }
+
+  const isVendorBilling =
+    sender.includes('noreply.billing@hetzner.com') ||
+    sender.includes('billing@apify.com') ||
+    sender.includes('invoice+statements@suno.com') ||
+    sender.includes('noreply@boxc.com') ||
+    sender.includes('noreply@github.com');
+  if (isVendorBilling && /invoice|receipt/i.test(subj)) {
+    const defaultCur: FinanceFeedCurrency = sender.includes('hetzner.com') ? 'EUR' : 'USD';
+    const money = extractMoney(combinedText, defaultCur);
+    return {
+      sourceKey: 'saas_vendor_invoice',
+      entityCode: 'DEI',
+      currency: money.currency,
+      periodKey: periodMonth,
+      docNumber: extractOpexDocNumber(subj, body),
+      amount: money.amount,
+      vatAmount: null,
+    };
+  }
+
   return null;
 }
 
@@ -196,6 +310,7 @@ export async function backfillFinanceFeeds(env: Env, days = 60): Promise<Finance
     `(from:temp@detmir.ru OR from:bonus@detmir.ru) newer_than:${days}d`,
     `from:vat@wio.io newer_than:${Math.max(days, 90)}d`,
     `(from:noreply@support.lazada.vn OR from:einvoice@adtima.vn OR from:info@mail.spxexpress.com) newer_than:${days}d`,
+    `(from:no-reply@account.canva.com OR from:noreply@business-updates.facebook.com OR from:invoice+statements@mail.anthropic.com OR from:stripe.com OR from:noreply.billing@hetzner.com OR from:billing@apify.com OR from:invoice+statements@suno.com OR from:noreply@boxc.com OR from:noreply@github.com) newer_than:${days}d`,
   ];
 
   const threadMap = new Map<string, any>();
@@ -248,7 +363,12 @@ export async function backfillFinanceFeeds(env: Env, days = 60): Promise<Finance
     let pdfR2Key: string | null = null;
     let invoiceInboxId: string | null = null;
 
-    if (t.has_attachments || classified.sourceKey === 'detmir_doc_debt') {
+    const isOpex = classified.sourceKey.startsWith('saas_') || classified.sourceKey.startsWith('ads_');
+    const needsThreadFetch = isOpex
+      ? classified.amount === null
+      : (t.has_attachments || classified.sourceKey === 'detmir_doc_debt');
+
+    if (needsThreadFetch) {
       try {
         const thr = await callEmailerFF(env, { action: 'get_thread', thread_id: threadId });
         const firstMsg = thr?.messages?.[0];
@@ -269,8 +389,8 @@ export async function backfillFinanceFeeds(env: Env, days = 60): Promise<Finance
                 : String(att.r2_url);
             }
           }
-          // Try downloading the first PDF attachment if not already resolved
-          if (!pdfR2Key) {
+          // Try downloading the first PDF attachment for non-OPEX feeds if not already resolved
+          if (!isOpex && !pdfR2Key) {
             const pdfName = attachmentNames.find((n) => n.toLowerCase().endsWith('.pdf'));
             if (pdfName) {
               try {

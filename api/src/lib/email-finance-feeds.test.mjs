@@ -102,3 +102,70 @@ test('classifies Adtima (Zalo Ads) e-invoice and SPX Express return act', () => 
   assert.equal(spx.docNumber, 'AT20261205AA43F');
   assert.equal(spx.periodKey, '2026-12-05');
 });
+
+test('classifies Anthropic, Stripe, Canva, Meta Ads, and Hetzner OPEX receipts', () => {
+  const ant = classifyFinanceFeedEmail(
+    '"Anthropic, PBC" <invoice+statements@mail.anthropic.com>',
+    'Your receipt from Anthropic, PBC #2464-8552-9958',
+    'Receipt from Anthropic, PBC $24.05 Paid on December 9, 2026',
+    '2026-12-09T12:03:44.000Z',
+  );
+  assert.ok(ant);
+  assert.equal(ant.sourceKey, 'saas_anthropic_receipt');
+  assert.equal(ant.amount, 24.05);
+  assert.equal(ant.currency, 'USD');
+  assert.equal(ant.docNumber, '2464-8552-9958');
+
+  const stripe = classifyFinanceFeedEmail(
+    '"HeyGen Technology Inc." <invoice+statements+acct_1LNh3DDIvHNr5wfC@stripe.com>',
+    'Your receipt from HeyGen Technology Inc. #2455-1435',
+    'Receipt from HeyGen Technology Inc. $15.00 Paid on December 9, 2026',
+    '2026-12-09T06:35:07.000Z',
+  );
+  assert.ok(stripe);
+  assert.equal(stripe.sourceKey, 'saas_stripe_receipt');
+  assert.equal(stripe.amount, 15);
+  assert.equal(stripe.docNumber, '2455-1435');
+
+  const canva = classifyFinanceFeedEmail(
+    'Canva <no-reply@account.canva.com>',
+    'Your Canva invoice',
+    'Invoice 05090-22391887\nTotal US$15.00',
+    '2026-12-09T10:05:34.000Z',
+  );
+  assert.ok(canva);
+  assert.equal(canva.sourceKey, 'saas_canva_invoice');
+  assert.equal(canva.amount, 15);
+  assert.equal(canva.currency, 'USD');
+  assert.equal(canva.docNumber, '05090-22391887');
+
+  const meta = classifyFinanceFeedEmail(
+    'Meta for Business <noreply@business-updates.facebook.com>',
+    'Квитанция об оплате продукта "реклама" на Meta (Идентификатор аккаунта: 276744413)',
+    'Сумма платежа: $50.00',
+    '2026-12-08T10:00:00.000Z',
+  );
+  assert.ok(meta);
+  assert.equal(meta.sourceKey, 'ads_meta_receipt');
+  assert.equal(meta.amount, 50);
+
+  const hetzner = classifyFinanceFeedEmail(
+    'Noreply Billing - Hetzner <noreply.billing@hetzner.com>',
+    'Hetzner Online GmbH - Invoice 082001363891 (K0514474826)',
+    'Total amount: €14.90',
+    '2026-12-07T08:00:00.000Z',
+  );
+  assert.ok(hetzner);
+  assert.equal(hetzner.sourceKey, 'saas_vendor_invoice');
+  assert.equal(hetzner.amount, 14.9);
+  assert.equal(hetzner.currency, 'EUR');
+  assert.equal(hetzner.docNumber, '082001363891');
+
+  const ghWarn = classifyFinanceFeedEmail(
+    'GitHub <noreply@github.com>',
+    '[GitHub] You have used 90% of the Actions minutes included for the dasexperten account',
+    'Upgrade your plan.',
+    '2026-12-07T00:00:00.000Z',
+  );
+  assert.equal(ghWarn, null);
+});

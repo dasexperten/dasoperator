@@ -59,6 +59,7 @@ export interface TbankRegisterIngestResult {
 }
 
 export interface TbankBackfillResult {
+  threads_found: number;
   reports_found: number;
   registers_ingested: number;
   bank_txs_matched: number;
@@ -71,6 +72,7 @@ export interface TbankBackfillResult {
     net: number;
     matchedBankTxId: string | null;
   }>;
+  sample_thread?: unknown;
 }
 
 const round2 = (n: number): number => Math.round(n * 100) / 100;
@@ -446,6 +448,7 @@ export async function backfillTbankRegisters(env: Env, days = 60): Promise<Tbank
   const threads: any[] = find?.threads || [];
 
   const result: TbankBackfillResult = {
+    threads_found: threads.length,
     reports_found: 0,
     registers_ingested: 0,
     bank_txs_matched: 0,
@@ -534,14 +537,60 @@ export async function backfillTbankRegisters(env: Env, days = 60): Promise<Tbank
       try {
         thr = await callEmailerTB(env, { action: 'get_thread', thread_id: threadId });
       } catch { continue; }
+
+      const seenInThread = new Set<string>();
+      const handleItem = async (defaultMsgId: string, item: any) => {
+        const fn = typeof item === 'string'
+          ? item
+          : String(item?.filename || item?.name || '');
+        if (!fn) return;
+        const mime = typeof item === 'string'
+          ? ''
+          : (item?.mime_type || item?.contentType || item?.content_type || '');
+        if (!isCsvAtt(mime, fn)) return;
+
+        const itemMsgId = typeof item === 'string'
+          ? defaultMsgId
+          : String(item?.message_id || defaultMsgId || threadId);
+        const dedupKey = `${itemMsgId}:${fn}`;
+        if (seenInThread.has(dedupKey)) return;
+        seenInThread.add(dedupKey);
+
+        let r2Url = typeof item === 'string' ? '' : String(item?.r2_url || '');
+        if (!r2Url) {
+          try {
+            const dl = await callEmailerTB(env, {
+              action: 'download_attachment',
+              message_id: itemMsgId,
+              attachment_name: fn,
+            });
+            if (dl?.success && dl?.r2_url) r2Url = String(dl.r2_url);
+          } catch { /* ignore */ }
+        }
+        if (!r2Url) return;
+
+        result.reports_found++;
+        await ingestOneUrl(threadId, itemMsgId, fn, r2Url);
+      };
+
       for (const m of (thr?.messages || [])) {
         const msgId = String(m?.id || m?.message_id || threadId);
-        for (const att of (m?.attachments_resolved || [])) {
-          const fn = String(att?.filename || '');
-          if (!att?.r2_url || !fn || !isCsvAtt(att.mime_type, fn)) continue;
-          result.reports_found++;
-          await ingestOneUrl(threadId, msgId, fn, String(att.r2_url));
-        }
+        for (const att of (m?.attachments_resolved || [])) await handleItem(msgId, att);
+        for (const att of (m?.attachments_meta || [])) await handleItem(msgId, att);
+        for (const att of (m?.attachments || [])) await handleItem(msgId, att);
+      }
+      for (const att of (thr?.attachments_meta || [])) await handleItem(threadId, att);
+      for (const att of (thr?.attachments || [])) await handleItem(threadId, att);
+
+      if (result.reports_found === 0 && !result.sample_thread) {
+        const firstMsg = thr?.messages?.[0];
+        result.sample_thread = {
+          thread_id: threadId,
+          thr_keys: Object.keys(thr || {}),
+          msg_count: (thr?.messages || []).length,
+          first_msg_keys: firstMsg ? Object.keys(firstMsg) : [],
+          first_msg_attachments: firstMsg?.attachments ?? firstMsg?.attachments_meta ?? null,
+        };
       }
     }
   }

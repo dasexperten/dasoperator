@@ -335,32 +335,60 @@ export async function runInboxIngestion(env: Env): Promise<IngestionStats> {
     ) {
       try {
         const thr = await callEmailer(env, { action: 'get_thread', thread_id: t.thread_id });
+        const seenAtts = new Set<string>();
         for (const m of thr?.messages || []) {
-          for (const att of m?.attachments_resolved || []) {
-            if (!att?.r2_url || !att?.filename) continue;
-            const mt = (att.mime_type || '').toLowerCase();
-            const isPdf = mt.startsWith('application/pdf') || att.filename.toLowerCase().endsWith('.pdf');
-            const isTxt = mt === 'text/plain' || att.filename.toLowerCase().endsWith('.txt');
-            const isSheet = isSheetMime(mt) || /\.(csv|xlsx|xls)$/i.test(att.filename);
+          const msgId = String(m?.id || m?.message_id || '');
+          const items = [
+            ...(m?.attachments_resolved || []),
+            ...(m?.attachments_meta || []),
+            ...(m?.attachments || []),
+          ];
+          for (const rawAtt of items) {
+            const fn = typeof rawAtt === 'string'
+              ? rawAtt
+              : String(rawAtt?.filename || rawAtt?.name || '');
+            if (!fn || seenAtts.has(fn)) continue;
+            seenAtts.add(fn);
+
+            const mt = typeof rawAtt === 'string'
+              ? ''
+              : String(rawAtt?.mime_type || rawAtt?.contentType || rawAtt?.content_type || '').toLowerCase();
+            const isPdf = mt.startsWith('application/pdf') || fn.toLowerCase().endsWith('.pdf');
+            const isTxt = mt === 'text/plain' || fn.toLowerCase().endsWith('.txt');
+            const isSheet = isSheetMime(mt) || /\.(csv|xlsx|xls)$/i.test(fn);
             if (!(isPdf || isTxt || isSheet)) continue;
 
             const exists = await env.DB.prepare(
               'SELECT 1 FROM invoice_inbox WHERE attachment_filename = ? AND gmail_thread_id = ? LIMIT 1'
-            ).bind(att.filename, t.thread_id).first<any>();
+            ).bind(fn, t.thread_id).first<any>();
             if (exists) {
               stats.duplicates++;
               continue;
             }
-            const r2Key = att.r2_url.includes('.r2.dev/') ? att.r2_url.split('.r2.dev/')[1] : att.r2_url;
+
+            let r2Url = typeof rawAtt === 'string' ? '' : String(rawAtt?.r2_url || '');
+            if (!r2Url && msgId) {
+              try {
+                const dl = await callEmailer(env, {
+                  action: 'download_attachment',
+                  message_id: msgId,
+                  attachment_name: fn,
+                });
+                if (dl?.success && dl?.r2_url) r2Url = String(dl.r2_url);
+              } catch { /* ignore */ }
+            }
+            if (!r2Url) continue;
+
+            const r2Key = r2Url.includes('.r2.dev/') ? r2Url.split('.r2.dev/')[1] : r2Url;
             candidates.push({
               thread_id: t.thread_id,
               subject: t.subject || '',
               from: m.from || t.last_message_from || '',
               snippet: (t.last_message_snippet || '').slice(0, 500),
-              filename: att.filename,
-              r2_url: att.r2_url,
+              filename: fn,
+              r2_url: r2Url,
               r2_key: r2Key,
-              mime_type: att.mime_type || 'application/octet-stream',
+              mime_type: mt || (fn.toLowerCase().endsWith('.csv') ? 'text/csv' : 'application/octet-stream'),
               is_watchlist: true,
               watchlist_sender: t.watchlist_sender,
             });

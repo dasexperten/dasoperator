@@ -323,6 +323,54 @@ export async function runInboxIngestion(env: Env): Promise<IngestionStats> {
         watchlist_sender: t.watchlist_sender,
       });
     }
+
+    // Fallback when `find` marks `has_attachments: true` but returns neither
+    // `attachments_resolved` nor `attachments_meta` (e.g. oplata@tbank.ru):
+    // fetch the full thread so emailer-bridge resolves attachments onto R2.
+    if (
+      isWatchlistThread &&
+      t.has_attachments &&
+      !(t.attachments_resolved?.length) &&
+      !(t.attachments_meta?.length)
+    ) {
+      try {
+        const thr = await callEmailer(env, { action: 'get_thread', thread_id: t.thread_id });
+        for (const m of thr?.messages || []) {
+          for (const att of m?.attachments_resolved || []) {
+            if (!att?.r2_url || !att?.filename) continue;
+            const mt = (att.mime_type || '').toLowerCase();
+            const isPdf = mt.startsWith('application/pdf') || att.filename.toLowerCase().endsWith('.pdf');
+            const isTxt = mt === 'text/plain' || att.filename.toLowerCase().endsWith('.txt');
+            const isSheet = isSheetMime(mt) || /\.(csv|xlsx|xls)$/i.test(att.filename);
+            if (!(isPdf || isTxt || isSheet)) continue;
+
+            const exists = await env.DB.prepare(
+              'SELECT 1 FROM invoice_inbox WHERE attachment_filename = ? AND gmail_thread_id = ? LIMIT 1'
+            ).bind(att.filename, t.thread_id).first<any>();
+            if (exists) {
+              stats.duplicates++;
+              continue;
+            }
+            const r2Key = att.r2_url.includes('.r2.dev/') ? att.r2_url.split('.r2.dev/')[1] : att.r2_url;
+            candidates.push({
+              thread_id: t.thread_id,
+              subject: t.subject || '',
+              from: m.from || t.last_message_from || '',
+              snippet: (t.last_message_snippet || '').slice(0, 500),
+              filename: att.filename,
+              r2_url: att.r2_url,
+              r2_key: r2Key,
+              mime_type: att.mime_type || 'application/octet-stream',
+              is_watchlist: true,
+              watchlist_sender: t.watchlist_sender,
+            });
+          }
+        }
+      } catch (e) {
+        console.error(`[inbox-cron] get_thread fallback failed for ${t.thread_id}:`, e);
+        stats.errors++;
+      }
+    }
   }
 
   // Watchlist candidates (Yandex Pay reports, accountants, landlord) jump the

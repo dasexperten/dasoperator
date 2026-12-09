@@ -452,11 +452,68 @@ export async function backfillTbankRegisters(env: Env, days = 60): Promise<Tbank
     details: [],
   };
 
+  const isCsvAtt = (mime: unknown, filename: string): boolean =>
+    String(mime || '').toLowerCase().includes('csv') || filename.toLowerCase().endsWith('.csv');
+
+  const ingestOneUrl = async (threadId: string, msgId: string, fn: string, r2Url: string) => {
+    const csvText = await fetchCsvTextTB(env, r2Url);
+    if (!csvText) return;
+
+    const r2Key = r2Url.includes('.r2.dev/') ? r2Url.split('.r2.dev/')[1]! : r2Url;
+    const invId = `tbbackfill_${msgId}`;
+    try {
+      await env.DB.prepare(
+        `INSERT OR IGNORE INTO invoice_inbox
+           (id, source_type, gmail_message_id, gmail_thread_id, email_from, email_subject,
+            attachment_filename, attachment_r2_key, attachment_content_type,
+            classification, status, created_at)
+         VALUES (?, 'gmail', ?, ?, 'oplata@tbank.ru', 'Реестр платежей',
+            ?, ?, 'text/csv', 'sale_payment', 'queued', ?)`
+      ).bind(
+        invId,
+        msgId,
+        threadId || msgId,
+        fn,
+        r2Key,
+        Math.floor(Date.now() / 1000),
+      ).run();
+    } catch { /* exists */ }
+
+    const reg = await ingestTbankRegisterCsv(env, invId, csvText, fn, {
+      threadId: threadId || msgId,
+      r2Key,
+    });
+    if (!reg) return;
+
+    result.registers_ingested++;
+    if (reg.matchedBankTxId) result.bank_txs_matched++;
+    result.details.push({
+      reportDate: reg.reportDate,
+      orders: reg.orderCount,
+      refunds: reg.refundCount,
+      gross: reg.grossAmount,
+      commission: reg.totalCommission,
+      net: reg.netPayout,
+      matchedBankTxId: reg.matchedBankTxId,
+    });
+  };
+
   for (const t of threads) {
+    const threadId = String(t.thread_id || '');
+    let handledInThread = 0;
+
+    for (const att of (t.attachments_resolved || [])) {
+      const fn = String(att?.filename || '');
+      if (!att?.r2_url || !fn || !isCsvAtt(att.mime_type, fn)) continue;
+      handledInThread++;
+      result.reports_found++;
+      await ingestOneUrl(threadId, String(att.message_id || threadId), fn, String(att.r2_url));
+    }
+
     for (const meta of (t.attachments_meta || [])) {
-      const fn = String(meta.filename || '');
-      const isCsv = (meta.mime_type || '').toLowerCase().includes('csv') || fn.toLowerCase().endsWith('.csv');
-      if (!isCsv) continue;
+      const fn = String(meta?.filename || '');
+      if (!fn || !isCsvAtt(meta.mime_type, fn)) continue;
+      handledInThread++;
       result.reports_found++;
 
       let dl: any = null;
@@ -469,46 +526,23 @@ export async function backfillTbankRegisters(env: Env, days = 60): Promise<Tbank
       } catch { continue; }
       if (!dl || !dl.success || !dl.r2_url) continue;
 
-      const csvText = await fetchCsvTextTB(env, dl.r2_url);
-      if (!csvText) continue;
+      await ingestOneUrl(threadId, String(meta.message_id || threadId), fn, String(dl.r2_url));
+    }
 
-      const r2Key = dl.r2_url.includes('.r2.dev/') ? dl.r2_url.split('.r2.dev/')[1] : dl.r2_url;
-      const invId = `tbbackfill_${meta.message_id}`;
+    if (handledInThread === 0 && t.has_attachments !== false && threadId) {
+      let thr: any = null;
       try {
-        await env.DB.prepare(
-          `INSERT OR IGNORE INTO invoice_inbox
-             (id, source_type, gmail_message_id, gmail_thread_id, email_from, email_subject,
-              attachment_filename, attachment_r2_key, attachment_content_type,
-              classification, status, created_at)
-           VALUES (?, 'gmail', ?, ?, 'oplata@tbank.ru', 'Реестр платежей',
-              ?, ?, 'text/csv', 'sale_payment', 'queued', ?)`
-        ).bind(
-          invId,
-          meta.message_id,
-          t.thread_id || meta.message_id,
-          fn,
-          r2Key,
-          Math.floor(Date.now() / 1000),
-        ).run();
-      } catch { /* exists */ }
-
-      const reg = await ingestTbankRegisterCsv(env, invId, csvText, fn, {
-        threadId: t.thread_id || meta.message_id,
-        r2Key,
-      });
-      if (!reg) continue;
-
-      result.registers_ingested++;
-      if (reg.matchedBankTxId) result.bank_txs_matched++;
-      result.details.push({
-        reportDate: reg.reportDate,
-        orders: reg.orderCount,
-        refunds: reg.refundCount,
-        gross: reg.grossAmount,
-        commission: reg.totalCommission,
-        net: reg.netPayout,
-        matchedBankTxId: reg.matchedBankTxId,
-      });
+        thr = await callEmailerTB(env, { action: 'get_thread', thread_id: threadId });
+      } catch { continue; }
+      for (const m of (thr?.messages || [])) {
+        const msgId = String(m?.id || m?.message_id || threadId);
+        for (const att of (m?.attachments_resolved || [])) {
+          const fn = String(att?.filename || '');
+          if (!att?.r2_url || !fn || !isCsvAtt(att.mime_type, fn)) continue;
+          result.reports_found++;
+          await ingestOneUrl(threadId, msgId, fn, String(att.r2_url));
+        }
+      }
     }
   }
 

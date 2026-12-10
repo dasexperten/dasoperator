@@ -324,7 +324,9 @@ export class DieterCloudWorkflow extends WorkflowEntrypoint<Env,Event>{
     // never manufacture further publication attempts or blame the material.
     // Owner 10.12.2026: one platform (Threads, Rutube, VK…) must not stop a reel. When this claim got
     // at least one platform to accept, the attempt is not spent: the reel keeps retrying the missing ones.
-    const progress=await this.env.DB.prepare("SELECT COUNT(*) n FROM crm_sync_state WHERE key LIKE ?1 OR key=?2").bind('ugc-upload-accepted:'+input.content_id+':'+input.claim_id+':%','ugc-rutube-pending:'+input.content_id+':'+input.claim_id).first<{n:number}>();
+    // D1 refuses LIKE patterns this long, so the prefix is compared directly.
+    const prefix='ugc-upload-accepted:'+input.content_id+':'+input.claim_id+':';
+    const progress=await this.env.DB.prepare("SELECT COUNT(*) n FROM crm_sync_state WHERE (key>=?1 AND key<?3) OR key=?2").bind(prefix,'ugc-rutube-pending:'+input.content_id+':'+input.claim_id,prefix+'\uffff').first<{n:number}>().catch(()=>null);
     await this.env.DB.prepare("UPDATE ugc_reel_jobs SET status='queued',claim_id=NULL,consumer_id=NULL,acknowledged_at=NULL,last_error=?1,updated_at=?2,attempts=CASE WHEN ?5>0 AND attempts>0 THEN attempts-1 ELSE attempts END WHERE content_id=?3 AND status='working' AND claim_id=?4")
      .bind(reason,new Date().toISOString(),input.content_id,input.claim_id,progress?.n??0).run();
    }

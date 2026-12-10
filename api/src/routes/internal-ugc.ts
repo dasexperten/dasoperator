@@ -417,14 +417,21 @@ route.post('/reel-jobs/:id/reconcile-scope', async (c) => {
 // Owner 08.11.2026: after three failed attempts the frame is red and the
 // next reel may run. Quarantine preserves partial/uncertain publication facts;
 // it is exhausted, so no future automatic upload can duplicate them.
+// Owner 10.12.2026: a reel that any platform accepted keeps retrying the missing ones without a limit;
+// the three-attempt limit applies only to reels no platform accepted. D1 refuses long LIKE patterns.
+async function claimProgress(env:Env,id:string,claim:string){
+  const prefix='ugc-upload-accepted:'+id+':'+claim+':';
+  const r=await env.DB.prepare("SELECT COUNT(*) n FROM crm_sync_state WHERE (key>=?1 AND key<?3) OR key=?2").bind(prefix,'ugc-rutube-pending:'+id+':'+claim,prefix+'\uffff').first<{n:number}>().catch(()=>null);
+  return Number(r?.n??0);
+}
 route.post('/reel-jobs/:id/block', async (c) => {
   const id = c.req.param('id');
   const body = await c.req.json().catch(() => null) as { claim_id?: string; error?: string; failed_attempts?: number } | null;
   const error = String(body?.error ?? '').trim().slice(0, 1000);
   if (!body?.claim_id || !error || body.failed_attempts !== 3) return c.json({ ok: false, error: 'claim_reason_and_three_failed_attempts_required' }, 422);
   if(await awaitsDieterApiCompletion(c.env,id,body.claim_id))return c.json({ok:true,status:'working',api_completion_pending:true});
-  const result = await c.env.DB.prepare(`UPDATE ugc_reel_jobs SET status='queued',attempts=MAX(attempts,3),claim_id=NULL,consumer_id=NULL,acknowledged_at=NULL,last_error=?,updated_at=? WHERE content_id=? AND status='working' AND claim_id=?`)
-    .bind(error, new Date().toISOString(), id, body.claim_id).run();
+  const result = await c.env.DB.prepare(`UPDATE ugc_reel_jobs SET status='queued',attempts=CASE WHEN ?5>0 THEN MAX(attempts-1,0) ELSE MAX(attempts,3) END,claim_id=NULL,consumer_id=NULL,acknowledged_at=NULL,last_error=?1,updated_at=?2 WHERE content_id=?3 AND status='working' AND claim_id=?4`)
+    .bind(error, new Date().toISOString(), id, body.claim_id, await claimProgress(c.env,id,body.claim_id)).run();
   return c.json({ ok: Boolean(result.meta.changes), status: 'queued', blocked: true, automatic_retry: false }, result.meta.changes ? 200 : 409);
 });
 route.post('/reel-jobs/:id/release', async (c) => {
@@ -433,7 +440,7 @@ route.post('/reel-jobs/:id/release', async (c) => {
   const error = String(body?.error ?? '').trim().slice(0, 1000);
   if (!body?.claim_id || !error) return c.json({ ok: false, error: 'claim_and_reason_required' }, 422);
   if(await awaitsDieterApiCompletion(c.env,id,body.claim_id))return c.json({ok:true,status:'working',api_completion_pending:true});
-  const result = await c.env.DB.prepare(`UPDATE ugc_reel_jobs SET status='queued',claim_id=NULL,last_error=?,updated_at=? WHERE content_id=? AND status='working' AND claim_id=?`).bind(error, new Date().toISOString(), id, body.claim_id).run();
+  const result = await c.env.DB.prepare(`UPDATE ugc_reel_jobs SET status='queued',claim_id=NULL,last_error=?1,updated_at=?2,attempts=CASE WHEN ?5>0 AND attempts>0 THEN attempts-1 ELSE attempts END WHERE content_id=?3 AND status='working' AND claim_id=?4`).bind(error, new Date().toISOString(), id, body.claim_id, await claimProgress(c.env,id,body.claim_id)).run();
   return c.json({ ok: Boolean(result.meta.changes), status: 'queued' }, result.meta.changes ? 200 : 409);
 });
 // Wake only the alarm; it still enforces windows, spacing and live consumer.

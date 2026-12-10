@@ -1,4 +1,4 @@
-import {isTikTokPeakTime} from './tiktok-peak-hours.mjs';
+import {isTikTokPeakTime,tiktokWindowStart} from './tiktok-peak-hours.mjs';
 // Owner-authorized API transport, not another native/model work attempt.
 // Contract accepted 2026-11-09: TikTok Business Accounts v1.3, owned @dasbroadcast.
 // A durable publish_requested precedes the ONLY POST. Unknown outcomes never resend.
@@ -136,6 +136,12 @@ export async function runDieterTikTokApi(env:Env,args:TikTokSource,mode:Mode,opt
   if(ledger?.state==='failed')return {status:'failed',code:'tiktok_provider_failed_no_resend',ledgerKey};
   if(ledger&&['publish_requested','uncertain'].includes(ledger.state))return {status:'uncertain',code:'tiktok_no_resend_without_saved_share_id',ledgerKey};
   if(mode==='publish'&&(!ledger||ledger.state==='reserved')&&!isTikTokPeakTime(now()))return {status:'blocked',code:'tiktok_outside_audience_peak',ledgerKey};
+  // Owner 10.12.2026: one TikTok reel per morning window and one per evening window.
+  if(mode==='publish'&&(!ledger||ledger.state==='reserved')){
+   const since=tiktokWindowStart(now());
+   const used=since===null?null:await env.DB.prepare("SELECT COUNT(*) n FROM crm_sync_state WHERE key>=?1 AND key<?2 AND key<>?3 AND json_valid(value) AND json_extract(value,'$.publishRequestedAt')>=?4").bind('ugc-tiktok-business:','ugc-tiktok-business:\uffff',ledgerKey,since).first().catch(()=>null);
+   if(Number(used?.n??0)>0)return {status:'blocked',code:'tiktok_window_already_used',ledgerKey};
+  }
   phase='grant_read';
   const grant=await loadGrant(env,fetcher,now()),api=client(grant,fetcher);
   phase='account_read';

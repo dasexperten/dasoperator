@@ -31,10 +31,10 @@ test('oldest eligible row only, working blocks globally, cooldown survives relea
 });
 
 
-test('TikTok provider gate uses Yerevan boundaries, includes weekends, and rejects every hour before 09:00',()=>{
+test('TikTok provider gate opens only at the Moscow morning and evening peak, every day',()=>{
  for(let day=0;day<7;day++)for(let minute=0;minute<1440;minute++){
-  const local=new Date(Date.UTC(2026,10,23+day,0,minute)),instant=+local-4*3600_000;
-  const weekend=day>=5,expected=weekend?minute>=14*60&&minute<21*60:minute>=15*60&&minute<20*60;
+  const local=new Date(Date.UTC(2026,10,23+day,0,minute)),instant=+local-3*3600_000;
+  const expected=(minute>=8*60&&minute<10*60)||(minute>=19*60&&minute<22*60);
   assert.equal(isTikTokPeakTime(instant),expected,local.toISOString());
  }
  assert.equal(isTikTokPeakTime(NaN),false);

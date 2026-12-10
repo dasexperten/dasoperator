@@ -19,7 +19,7 @@ import {directThink} from './lib/diana-direct-think.mjs';
 // @ts-expect-error plain JS module
 import {prepareDianaContext} from './lib/diana-context.mjs';
 
-// Owner 2026-11-11: Diana Round is a separate process, 06:00 and 18:00 Yerevan.
+// Owner 2026-11-11: Diana Round is a separate process, 11:00 (Owner 2026-12-10, was 06:00) and 18:00 Yerevan.
 // It never holds Diana Direct's lock, so incoming messages keep being answered.
 type RoundInput={id:string;scheduled_at:number};
 const READ={retries:{limit:2,delay:'10 seconds' as const,backoff:'exponential' as const},timeout:'5 minutes' as const};

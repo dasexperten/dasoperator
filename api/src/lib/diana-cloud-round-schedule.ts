@@ -1,10 +1,11 @@
 import type {Env} from '../types';
 
-// Owner 2026-11-11: Diana Round runs twice a day, 06:00 and 18:00 Yerevan (UTC+4),
+// Owner 2026-11-11: Diana Round runs twice a day; Owner 2026-12-10 moved the morning
+// round from 06:00 to 11:00 Yerevan (10:00 Moscow, start of the reminder window). Evening 18:00 Yerevan (UTC+4),
 // as its own process. A slot has one stable id; a lost create is inspected, never doubled.
 export function dianaRoundSlot(at:number) {
   const date=new Date(at+4*3600_000), minutes=date.getUTCHours()*60+date.getUTCMinutes();
-  const period=minutes>=360&&minutes<390?'morning':minutes>=1080&&minutes<1110?'evening':null;
+  const period=minutes>=660&&minutes<690?'morning':minutes>=1080&&minutes<1110?'evening':null;
   return period?{id:`diana-round-${date.toISOString().slice(0,10)}-${period}`,period}:null;
 }
 

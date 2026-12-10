@@ -1,4 +1,4 @@
-// Owner 2026-11-11: Diana Round is its own process, twice a day (06:00 and 18:00
+// Owner 2026-11-11: Diana Round is its own process, twice a day (11:00 and 18:00
 // Yerevan), separate from Diana Direct. It goes to bloggers who went quiet at the
 // paid / ordered / filming stages and moves them on, in Diana's own words.
 // Conversation text stays in memory; only status and ids are persisted.

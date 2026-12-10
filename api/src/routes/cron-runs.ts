@@ -141,6 +141,24 @@ route.get('/guard', async (c) => {
     }
     return { worker, crons, expected, transport_expected, ran, ok, journal_ok, work_ok, idle, failed, dry, skipped, missed, transport_missed, recovered, last_ok: lastOk.get(worker) ?? null, last_error: lastError, verdict };
   });
+  // Owner 10.12.2026: Dieter's reel queue (red frames → 7 platforms + Drive originals) was locked 12 days
+  // and this instrument never showed it. A stop flag, or waiting reels with no start for 48 h, is red.
+  const dieter = await c.env.DB.prepare(
+    `SELECT (SELECT value FROM crm_sync_state WHERE key='dieter_cloud_mode') mode,
+            (SELECT COUNT(*) FROM crm_sync_state WHERE key IN ('dieter_cloud_runtime_stop','dieter_cloud_preflight_blocked')) stopped,
+            (SELECT COUNT(*) FROM ugc_reel_jobs WHERE status='queued' AND attempts<3) waiting,
+            (SELECT MAX(started_at) FROM ugc_reel_jobs) last_start,
+            (SELECT MAX(updated_at) FROM crm_sync_state WHERE key LIKE 'dieter_upload_completion:%') last_done`,
+  ).first<{ mode: string | null; stopped: number; waiting: number; last_start: string | null; last_done: number | null }>().catch(() => null);
+  if (dieter) {
+    const stale = dieter.waiting > 0 && (!dieter.last_start || Date.parse(dieter.last_start) < Date.now() - 48 * 3600_000);
+    const red = dieter.mode !== 'enabled' || dieter.stopped > 0 || stale;
+    const last_error = !red ? null : dieter.stopped > 0 ? `Очередь Дитера остановлена, ждут роликов: ${dieter.waiting}`
+      : dieter.mode !== 'enabled' ? 'Облачная загрузка Дитера выключена' : `Ролики ждут, а Дитер не начинал больше 48 часов: ${dieter.waiting}`;
+    workers.push({ worker: 'erp-ugc-diter', crons: [], expected: 0, transport_expected: 0, ran: 0, ok: 0, journal_ok: 0, work_ok: 0, idle: 0,
+      failed: red ? 1 : 0, dry: 0, skipped: 0, missed: 0, transport_missed: 0, recovered: false,
+      last_ok: dieter.last_done ? new Date(dieter.last_done < 1e12 ? dieter.last_done * 1000 : dieter.last_done).toISOString() : null, last_error, verdict: red ? 'red' : 'green' });
+  }
   const count = (v: Verdict) => workers.filter((w) => w.verdict === v).length;
   return c.json({
     success: true,

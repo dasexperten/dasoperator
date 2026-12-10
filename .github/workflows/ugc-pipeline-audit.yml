@@ -1,0 +1,46 @@
+name: UGC pipeline audit (read-only)
+
+# Owner 2026-12-10: are the red-framed reels really uploaded and archived?
+# Viktor reads the live Dieter queue: counts by status, the newest jobs and the
+# alarm state. Reads only. No blogger data leaves the ERP beyond status, dates
+# and destination results.
+
+on:
+  workflow_dispatch: {}
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Read the live queue
+        env:
+          ROUTE_SECRET: ${{ secrets.CODEX_ROUTE_SECRET }}
+        run: |
+          set -eu
+          test -n "$ROUTE_SECRET"
+          B=https://dasoperator-api.dasexperten.workers.dev/internal/ugc
+          curl --max-time 60 -sS -H "X-Codex-Route-Secret: $ROUTE_SECRET" "$B/reel-alarm" -o alarm.json -w "alarm http %{http_code}\n"
+          curl --max-time 120 -sS -H "X-Codex-Route-Secret: $ROUTE_SECRET" "$B/reel-jobs" -o jobs.json -w "jobs http %{http_code}\n"
+          python3 - <<'PY'
+          import json, collections
+          a = json.load(open('alarm.json'))
+          print('ALARM', json.dumps({k: a.get(k) for k in ('ok','ready','executor','target')}), 'signal_at', (a.get('signal') or {}).get('at') or (a.get('signal') or {}).get('signaled_at'))
+          d = json.load(open('jobs.json'))
+          jobs = d.get('jobs') or []
+          print('TOTAL', len(jobs))
+          print('BY_STATUS', dict(collections.Counter(j.get('status') for j in jobs)))
+          keys = sorted({k for j in jobs for k in j.keys()})
+          print('FIELDS', keys)
+          by_day = collections.Counter((j.get('requested_at') or '')[:10] for j in jobs)
+          print('REQUESTED_BY_DAY', dict(sorted(by_day.items())[-20:]))
+          done_day = collections.Counter((j.get('completed_at') or j.get('finished_at') or '')[:10] for j in jobs if j.get('status') not in ('queued','working'))
+          print('FINISHED_BY_DAY', dict(sorted(done_day.items())[-20:]))
+          for j in sorted(jobs, key=lambda j: j.get('requested_at') or '')[-40:]:
+            pubs = j.get('publications')
+            try: pubs = json.loads(pubs) if isinstance(pubs, str) else pubs
+            except Exception: pass
+            acc = sorted(k for k, v in (pubs or {}).items() if isinstance(v, dict) and (v.get('accepted') or v.get('id') or v.get('status') in ('accepted','published','processing'))) if isinstance(pubs, dict) else pubs
+            print('JOB', j.get('requested_at'), j.get('status'), 'att', j.get('attempts'), 'start', j.get('started_at'), 'end', j.get('completed_at') or j.get('finished_at'), 'err', str(j.get('last_error') or j.get('error') or '')[:160], 'acc', acc, 'drive', j.get('drive_file_id') or j.get('original_drive_id') or '')
+          PY

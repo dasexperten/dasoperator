@@ -100,6 +100,24 @@ route.post('/list-timing', async c => {
   return c.json({ok:true,total_ms:Date.now()-started,bytes,steps,creators:payload.creators.length,
     cards:{creators:summary.creators,profiles:summary.profiles,content_items:summary.content_items,published:summary.published,products:payload.products.length}});
 });
+// Read-only audit of Dieter's reel queue (Owner 2026-12-10: are the red-framed reels uploaded and archived?).
+// Viktor's ERP guard reads statuses, stop flags and the alarm journal. Writes nothing; no blogger names.
+route.post('/reel-audit', async c => {
+  c.header('Cache-Control', 'no-store');
+  const expected=c.env.CODEX_ROUTE_SECRET ?? '';
+  const given=c.req.header('X-Codex-Route-Secret') ?? '';
+  let diff=expected.length ^ given.length;
+  for(let i=0;i<Math.min(expected.length,given.length);i++)diff|=expected.charCodeAt(i)^given.charCodeAt(i);
+  if(!expected||diff)return c.json({ok:false,error:'unauthorized'},401);
+  const db=c.env.DB;
+  const byStatus=(await db.prepare(`SELECT status,COUNT(*) n,SUM(CASE WHEN last_error IS NOT NULL AND last_error<>'' THEN 1 ELSE 0 END) with_error,SUM(CASE WHEN attempts>=3 THEN 1 ELSE 0 END) capped,MIN(requested_at) oldest,MAX(requested_at) newest,MAX(started_at) last_started,MAX(published_at) last_published,MAX(updated_at) last_updated FROM ugc_reel_jobs GROUP BY status`).all()).results;
+  const jobs=(await db.prepare(`SELECT content_id,status,attempts,dispatch_attempts,requested_at,started_at,dispatched_at,published_at,updated_at,consumer_id,substr(COALESCE(last_error,''),1,240) last_error FROM ugc_reel_jobs ORDER BY COALESCE(updated_at,requested_at) DESC LIMIT 60`).all()).results;
+  const flags=(await db.prepare(`SELECT key,substr(value,1,400) value,updated_at FROM crm_sync_state WHERE key IN ('dieter_cloud_mode','dieter_cloud_runtime_stop','dieter_cloud_preflight_blocked','dieter_cloud_readiness','erp-ugc-diter','slot:erp-ugc-diter') OR key LIKE 'dieter_cloud_execution_hold:%' OR key LIKE 'dieter_queue_notice:%' ORDER BY updated_at DESC LIMIT 40`).all()).results;
+  const completions=(await db.prepare(`SELECT substr(key,1,120) key,updated_at FROM crm_sync_state WHERE key LIKE 'dieter_upload_completion:%' ORDER BY updated_at DESC LIMIT 15`).all()).results;
+  const accepted=(await db.prepare(`SELECT substr(updated_at,1,10) day,COUNT(*) n FROM crm_sync_state WHERE key LIKE 'ugc-upload-accepted:%' GROUP BY day ORDER BY day DESC LIMIT 20`).all()).results;
+  const alarm=await db.prepare(`SELECT consumer_id,heartbeat_at,ready,last_started_at,tick_at,pending_content_id,note FROM ugc_reel_alarm WHERE id=1`).first().catch(()=>null);
+  return c.json({ok:true,by_status:byStatus,flags,alarm,completions,accepted_by_day:accepted,jobs});
+});
 const tiktokSource=(id:string,body:any)=>({contentId:id,claimId:body.claim_id,sourceSha256:String(body.source_sha256??''),sourceAssetUrl:`https://org.dasexperten.com/assets/ugc/${body.source_sha256??''}/original.mp4`,sourceDurationSeconds:Number(body.source_duration_seconds),sourceAuthor:body.source_author,sourceUrl:body.source_url,sourceDriveId:body.source_drive_id});
 
 route.post('/hard-answer', async (c) => {

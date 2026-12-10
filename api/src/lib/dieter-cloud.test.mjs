@@ -26,7 +26,8 @@ test('overlapping cloud ticks accept only one real job and preserve the next red
  assert.equal(f.db.prepare("SELECT attempts FROM ugc_reel_jobs WHERE content_id='one'").get().attempts,1);
 });
 test('an unavailable cloud runtime never makes a red job yellow',async t=>{
- const f=fixture(t);f.env.DIETER_SUBSCRIPTION.fetch=async()=>Response.json({error:'unavailable'},{status:503});await assert.rejects(f.wake.fetch(f.request()),/unavailable/);
+ const f=fixture(t);f.env.DIETER_SUBSCRIPTION.fetch=async()=>Response.json({error:'unavailable'},{status:503});const r=await(await f.wake.fetch(f.request())).json();assert.equal(r.note,'preflight_failed_retry_next_slot');assert.match(r.error,/unavailable/);
+ assert.equal(f.db.prepare("SELECT key FROM crm_sync_state WHERE key='dieter_cloud_preflight_blocked'").get(),undefined);assert.ok(f.db.prepare("SELECT key FROM crm_sync_state WHERE key='dieter_cloud_preflight_last_failure'").get());
  assert.equal(f.db.prepare("SELECT COUNT(*) n FROM ugc_reel_jobs WHERE status='working'").get().n,0);assert.equal(f.created.length,0);
 });
 test('read-only preflight recovers one container HTTP failure without claiming a job',async t=>{
@@ -392,3 +393,5 @@ test('serialized recovery ticks cannot start two probes or publish any video',as
  assert.deepEqual(results.map(x=>x.status),['recovered','healthy']);assert.equal(probes,1);assert.equal(f.created.length,0);
  assert.equal(f.db.prepare("SELECT attempts FROM ugc_reel_jobs WHERE content_id='one'").get().attempts,0);
 });
+
+test('a readiness reply wrapped in prose is read, not turned into a queue lock',async t=>{const f=fixture(t);f.env.DIETER_SUBSCRIPTION.fetch=async()=>Response.json({text:'Готово:\n```json\n'+JSON.stringify({ready:true,activation_ready:true})+'\n```'});const r=await(await f.wake.fetch(f.request())).json();assert.equal(r.accepted,true);assert.equal(f.db.prepare("SELECT key FROM crm_sync_state WHERE key='dieter_cloud_preflight_blocked'").get(),undefined);});

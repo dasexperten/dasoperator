@@ -102,6 +102,13 @@ export async function readDieterNativeResult(env:Env,requestId:string,mode:strin
 function transportUnknown(failure:{error:string;diagnostic?:{phase:string;code:string}}){
  return failure.error==='native_call_outcome_unknown'&&!failure.diagnostic||['deployment_reset','dieter_outcome_unknown_reconcile_only'].includes(failure.error)||failure.error==='native_runner_unavailable'&&failure.diagnostic?.phase==='container_proxy'&&failure.diagnostic?.code==='http_unavailable';
 }
+export function parseReadiness(text:unknown){
+ const raw=String(text??'');
+ try{return JSON.parse(raw);}catch{}
+ const start=raw.indexOf('{'),end=raw.lastIndexOf('}');
+ if(start>=0&&end>start){try{return JSON.parse(raw.slice(start,end+1));}catch{}}
+ throw Error('dieter_readiness_unreadable:'+raw.slice(0,300));
+}
 export async function preflightDieter(env:Env,pause=(ms:number)=>new Promise(resolve=>setTimeout(resolve,ms)),repairClaimId?:string,attemptLimit=3){
  if(![1,3].includes(attemptLimit))throw Error('dieter_invalid_preflight_budget');
  if(await runtimeStopped(env)){
@@ -125,7 +132,9 @@ export async function preflightDieter(env:Env,pause=(ms:number)=>new Promise(res
    await pause(1000);
   }
  }
- const readiness=JSON.parse(result.text);if(readiness.ready!==true)throw Error('dieter_runtime_not_ready');
+ // Owner 10.12.2026: on 28.11 Dieter answered the preflight, ERP failed to read the answer and
+ // locked the queue for 12 days. Accept the JSON object even when the reply wraps it in prose/fences.
+ const readiness=parseReadiness(result.text);if(readiness.ready!==true)throw Error('dieter_runtime_not_ready:'+String(result.text??'').slice(0,300));
  const receipt={...readiness,receipt:result.receipt,checked_at:new Date().toISOString(),...(repairClaimId?{diagnostic_only:true,repair_claim_id:repairClaimId}:{})};
  await env.DB.prepare("INSERT INTO crm_sync_state(key,value,updated_at) VALUES('dieter_cloud_readiness',?1,?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at").bind(JSON.stringify(receipt),Date.now()).run();
  return receipt;
@@ -174,7 +183,14 @@ export class DieterWake {
   if(manual&&once?.verified_retry_key&&!verifiedRetry)return Response.json({ok:true,accepted:false,note:'verified_retry_not_authorized'});
   let readiness:any;
   try{readiness=await preflightDieter(this.env);} // A red job is never claimed for an unavailable runtime.
-  catch(error){await announceDieterPreflightStop(this.env);throw error;}
+  catch(error){
+   // Owner 10.12.2026: one failed check no longer locks the whole queue. The exact error is kept,
+   // the next slot tries again; only the runner's own three-failure lock stays a real stop.
+   const message=String((error as Error)?.message??error).slice(0,600);
+   if(/blocked_after_three|runtime_incident_stop|binding_missing/.test(message)){await announceDieterPreflightStop(this.env);throw error;}
+   await this.env.DB.prepare("INSERT INTO crm_sync_state(key,value,updated_at) VALUES('dieter_cloud_preflight_last_failure',?1,?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at").bind(JSON.stringify({error:message,content_id:pending.content_id,at:new Date().toISOString()}),Date.now()).run();
+   return Response.json({ok:true,accepted:false,note:'preflight_failed_retry_next_slot',error:message});
+  }
   if(readiness.activation_ready!==true){await announceDieterPreflightStop(this.env,'source_access_unavailable');return Response.json({ok:true,accepted:false,note:'cloud_source_access_not_ready',reason:readiness.drive?.reason});}
   if(!manual&&!diterWindow(Date.now()))return Response.json({ok:true,accepted:false,note:'preflight_finished_outside_window'});
   if(await runtimeStopped(this.env))return Response.json({ok:true,accepted:false,note:'runtime_incident_stop'});

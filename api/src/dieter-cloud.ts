@@ -4,6 +4,7 @@ import type {Env} from './types';
 import {reelAssignment} from './lib/ugc-reel-store';
 import {reelScope,reelPublicationProof} from './lib/ugc-reel-jobs.mjs';
 import {diterWindow,START_INTERVAL_MS} from './lib/ugc-reel-store';
+import {DAILY_REEL_LIMIT,WINDOW_REEL_LIMIT,moscowDayStart,tiktokWindowStart} from './lib/tiktok-peak-hours.mjs';
 import {runDieterTikTokTransport,awaitsDieterApiCompletion,finalizeDieterApiPublication,type TikTokTransportEvent} from './dieter-tiktok-workflow';
 import {reconcileDieterRutubeStatus} from './lib/dieter-rutube-status';
 import {recoverDieterQueue,announceDieterRuntimeStop,announceDieterPreflightStop} from './lib/dieter-queue-recovery';
@@ -166,6 +167,12 @@ export class DieterWake {
   const once=onceKey?await getRecord(this.env,onceKey):null;
   const manual=Boolean(once&&once.content_id===contentId&&once.state==='ready'&&Date.parse(once.expires_at)>Date.now());
   if(!manual&&!diterWindow(now))return Response.json({ok:true,accepted:false,note:'outside_window'});
+  // Owner 10.12.2026: every round uploads each platform at most once, so capping rounds caps every
+  // platform: at most 3 a day (Moscow day) and at most 2 inside one morning or evening window.
+  {const iso=(ms:number)=>new Date(ms).toISOString(),day=moscowDayStart(now),win=tiktokWindowStart(now);
+   const used=await this.env.DB.prepare("SELECT SUM(started_at>=?1) d,SUM(?2 IS NOT NULL AND started_at>=?2) w FROM ugc_reel_jobs WHERE started_at>=?1").bind(iso(day),win===null?null:iso(win)).first<{d:number;w:number}>();
+   if(Number(used?.d??0)>=DAILY_REEL_LIMIT)return Response.json({ok:true,accepted:false,note:'daily_limit_reached'});
+   if(Number(used?.w??0)>=WINDOW_REEL_LIMIT)return Response.json({ok:true,accepted:false,note:'window_limit_reached'});}
   const busy=await this.env.DB.prepare("SELECT content_id,claim_id,consumer_id FROM ugc_reel_jobs WHERE status='working' LIMIT 1").first<any>();
   if(busy){
    if(await getRecord(this.env,executionHold(busy.content_id)))return Response.json({ok:true,accepted:false,note:'execution_requires_reconciliation'});

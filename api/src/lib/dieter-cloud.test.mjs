@@ -16,7 +16,7 @@ function fixture(t){
  const env={DB:{prepare(sql){let args=[];const st={bind(...a){args=a;return st;},async first(){return db.prepare(sql).get(...args)??null;},async all(){return {results:db.prepare(sql).all(...args)};},async run(){return {meta:{changes:db.prepare(sql).run(...args).changes}};}};return st;}},
  DIETER_SUBSCRIPTION:{async fetch(){return Response.json({text:JSON.stringify({ready:true,activation_ready:true,org_sha:'fixture',tools:{}})});}},DIETER_CLOUD:{async create(p){created.push(p);},async get(){return{async status(){if(missing)throw Error('not found');return{status:'running'};}};}}};
  env.DB.batch=async xs=>{const results=[];for(const x of xs)results.push(await x.run());return results;};
- const created=[];let missing=false;const wake=new DieterWake({},env),now=Date.parse('2026-11-10T12:00:00Z');t.mock.method(Date,'now',()=>now);
+ const created=[];let missing=false;const wake=new DieterWake({},env),now=Date.parse('2026-11-10T05:00:00Z');t.mock.method(Date,'now',()=>now);
  const request=()=>new Request('https://dieter.internal/dispatch',{method:'POST',body:JSON.stringify({now})});
  return {db,env,created,wake,request,missing(){missing=true;}};
 }
@@ -64,7 +64,7 @@ function workflowFixture(t){
  CREATE TABLE ugc_creator_platforms(id TEXT PRIMARY KEY,handle TEXT);
  INSERT INTO ugc_creator_platforms VALUES('creator','actual_author');
  INSERT INTO ugc_content VALUES('one','creator','https://instagram.com/reel/SOURCE/');
- UPDATE ugc_reel_jobs SET status='working',attempts=2,claim_id='exact-claim',consumer_id='cloudflare-dieter-v1',started_at='2026-11-10T05:00:00Z' WHERE content_id='one';`);
+ UPDATE ugc_reel_jobs SET status='working',attempts=2,claim_id='exact-claim',consumer_id='cloudflare-dieter-v1',started_at='2026-11-10T04:00:00Z' WHERE content_id='one';`);
  f.env.DOCS={async put(){}};
  const workflow=new DieterCloudWorkflow();workflow.env=f.env;
  const event={payload:{content_id:'one',claim_id:'exact-claim'},instanceId:'dieter-exact-claim'};
@@ -395,3 +395,12 @@ test('serialized recovery ticks cannot start two probes or publish any video',as
 });
 
 test('a readiness reply wrapped in prose is read, not turned into a queue lock',async t=>{const f=fixture(t);f.env.DIETER_SUBSCRIPTION.fetch=async()=>Response.json({text:'Готово:\n```json\n'+JSON.stringify({ready:true,activation_ready:true})+'\n```'});const r=await(await f.wake.fetch(f.request())).json();assert.equal(r.accepted,true);assert.equal(f.db.prepare("SELECT key FROM crm_sync_state WHERE key='dieter_cloud_preflight_blocked'").get(),undefined);});
+test('Owner 10.12: at most 3 reels a Moscow day and 2 in one window, even for a one-time manual start',async t=>{
+ const f=fixture(t);
+ f.db.exec("INSERT INTO ugc_reel_jobs(content_id,status,attempts,requested_at,started_at) VALUES('d1','uploaded',1,'2026-11-01','2026-11-10T04:10:00Z'),('d2','uploaded',1,'2026-11-01','2026-11-10T04:30:00Z')");
+ assert.equal((await(await f.wake.fetch(f.request())).json()).accepted,true);
+ f.db.exec("UPDATE ugc_reel_jobs SET status='uploaded' WHERE status='working'");
+ f.db.prepare('INSERT INTO crm_sync_state VALUES(?,?,0)').run('dieter_manual_once:two',JSON.stringify({content_id:'two',state:'ready',expires_at:'2026-11-11T00:00:00Z'}));
+ const r=await(await f.wake.fetch(new Request('https://dieter.internal/dispatch',{method:'POST',body:JSON.stringify({now:Date.parse('2026-11-10T13:37:00Z'),contentId:'two'})}))).json();
+ assert.equal(r.note,'daily_limit_reached');assert.equal(f.created.length,1);
+});

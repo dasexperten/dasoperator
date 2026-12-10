@@ -136,11 +136,11 @@ export async function runDieterTikTokApi(env:Env,args:TikTokSource,mode:Mode,opt
   if(ledger?.state==='failed')return {status:'failed',code:'tiktok_provider_failed_no_resend',ledgerKey};
   if(ledger&&['publish_requested','uncertain'].includes(ledger.state))return {status:'uncertain',code:'tiktok_no_resend_without_saved_share_id',ledgerKey};
   if(mode==='publish'&&(!ledger||ledger.state==='reserved')&&!isTikTokPeakTime(now()))return {status:'blocked',code:'tiktok_outside_audience_peak',ledgerKey};
-  // Owner 10.12.2026: one TikTok reel per morning window and one per evening window.
+  // Owner 10.12.2026: at most 2 TikTok reels in one window (and 3 a day via the round limit).
   if(mode==='publish'&&(!ledger||ledger.state==='reserved')){
    const since=tiktokWindowStart(now());
    const used=since===null?null:await env.DB.prepare("SELECT COUNT(*) n FROM crm_sync_state WHERE key>=?1 AND key<?2 AND key<>?3 AND json_valid(value) AND json_extract(value,'$.publishRequestedAt')>=?4").bind('ugc-tiktok-business:','ugc-tiktok-business:\uffff',ledgerKey,since).first().catch(()=>null);
-   if(Number(used?.n??0)>0)return {status:'blocked',code:'tiktok_window_already_used',ledgerKey};
+   if(Number(used?.n??0)>=2)return {status:'blocked',code:'tiktok_window_already_used',ledgerKey};
   }
   phase='grant_read';
   const grant=await loadGrant(env,fetcher,now()),api=client(grant,fetcher);

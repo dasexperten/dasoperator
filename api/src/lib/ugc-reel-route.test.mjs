@@ -31,7 +31,7 @@ INSERT INTO users VALUES('owner','Owner','admin',1,'{}');INSERT INTO users VALUE
 for(const [token,user] of [['owner-session-token','owner'],['staff-session-token','staff']]) sqlite.prepare('INSERT INTO sessions VALUES(?,?,?)').run(token,user,Date.now()+60000);
 const insert = () => sqlite.exec(`INSERT OR IGNORE INTO ugc_reel_jobs(content_id,requested_by,requested_at,updated_at) VALUES('reel1','owner','2026-11-07T00:00:00.000Z','2026-11-07T00:00:00.000Z')`);
 const row = () => sqlite.prepare('SELECT * FROM ugc_reel_jobs').get();
-const monday = Date.parse('2026-11-09T12:00:00Z'); // 16:00 Yerevan
+const monday = Date.parse('2026-11-09T05:00:00Z'); // 09:00 Yerevan, 08:00 Moscow
 const resetAlarm = () => sqlite.exec("UPDATE ugc_reel_alarm SET consumer_id=NULL,heartbeat_at=NULL,ready=0,last_started_at=NULL,pending_content_id=NULL");
 const ready = (at=monday) => sqlite.prepare("UPDATE ugc_reel_alarm SET consumer_id='mac-dieter-test',heartbeat_at=?,ready=1").run(at);
 test('consumer registration requires capability, excludes competing identity and preserves existing published rows',async()=>{
@@ -44,7 +44,7 @@ test('consumer registration requires capability, excludes competing identity and
   const status=await(await request('/alarm/status')).json();assert.equal(status.state.ready,0);
   assert.equal(status.alarm,'erp-ugc-diter');
   assert.equal(status.schedule.timezone,'Asia/Yerevan');
-  assert.deepEqual(status.schedule.weekends,['14:00','15:30','17:00','18:30','20:00']);
+  assert.deepEqual(status.schedule.weekends,['09:00','10:00','20:00','21:00']);
   const legacy=await(await request('/reel-alarm')).json();
   assert.equal(legacy.name,'diter-ugc-alarm');assert.equal(legacy.alarm,'erp-ugc-diter');
   const canonical=await(await route.request('https://erp.test/reel-alarm',{headers:{'X-Emailer-Service-Secret':env.EMAILER_SERVICE_SECRET,'X-UGC-Alarm-Name':'erp-ugc-diter'}},env)).json();
@@ -53,19 +53,19 @@ test('consumer registration requires capability, excludes competing identity and
 });
 test('fixed slots ignore intervening minutes and accept each trigger once under overlapping cron ticks',async()=>{
   sqlite.exec("DELETE FROM crm_sync_state WHERE key='slot:erp-ugc-diter'");
-  const start=new Date('2026-11-09T12:00:00Z');
+  const start=new Date('2026-11-09T05:00:00Z');
   const results=await Promise.all([tickDiterUgcAlarm(env,start),tickDiterUgcAlarm(env,start)]);
   assert.equal(results.filter(r=>r.note!=='not_due').length,1);
   for(const delta of [60000,7*60000,15*60000,29*60000]) assert.equal((await tickDiterUgcAlarm(env,new Date(+start+delta))).note,'not_due');
-  assert.notEqual((await tickDiterUgcAlarm(env,new Date(+start+90*60000))).note,'not_due');
-  assert.equal((await tickDiterUgcAlarm(env,new Date(+start+90*60000+40000))).note,'not_due');
+  assert.notEqual((await tickDiterUgcAlarm(env,new Date(+start+60*60000))).note,'not_due');
+  assert.equal((await tickDiterUgcAlarm(env,new Date(+start+60*60000+40000))).note,'not_due');
   sqlite.exec("DELETE FROM crm_sync_state WHERE key='slot:erp-ugc-diter'");
 });
 test('trigger allows bounded preflight only at the new Moscow cadence',()=>{
   const check=(s,expected)=>assert.equal(diterWindow(Date.parse(s)),expected,s);
-  check('2026-11-07T06:59:59Z',false);check('2026-11-07T10:00:00Z',true);
-  check('2026-11-07T10:02:59Z',true);check('2026-11-07T10:03:00Z',false);
-  check('2026-11-09T06:00:00Z',false);check('2026-11-09T12:00:00Z',true);
+  check('2026-11-07T04:59:59Z',false);check('2026-11-07T05:00:00Z',true);
+  check('2026-11-07T05:02:59Z',true);check('2026-11-07T05:03:00Z',false);
+  check('2026-11-09T12:00:00Z',false);check('2026-11-09T16:00:00Z',true);
   check('2026-11-09T09:15:00Z',false);check('2026-11-09T19:30:00Z',false);
 });
 test('alarm stays red without live consumer or outside windows; atomic one-job acceptance then exact assignment',async()=>{
@@ -91,7 +91,7 @@ test('alarm stays red without live consumer or outside windows; atomic one-job a
   assert.equal((await request('/alarm/ack',ack)).status,200);assert.equal((await request('/alarm/ack',ack)).status,200);
   const jobs=await(await request('/reel-jobs')).json();assert.equal(jobs.jobs[0].claim_id,undefined);
   // A dead executor never silently requeues/starts another job.
-  assert.equal((await tickDiterAlarm(env,monday+90*60000)).note,'working_job_exists');
+  assert.equal((await tickDiterAlarm(env,monday+60*60000)).note,'working_job_exists');
 });
 test('green requires every persisted destination; existing verified posts count, no reupload required',async()=>{
   const job=sqlite.prepare("SELECT * FROM ugc_reel_jobs WHERE content_id='reel1'").get();
@@ -135,12 +135,12 @@ test('15-minute start spacing and release attempt limit survive retries',async()
   sqlite.exec("DELETE FROM ugc_reel_jobs WHERE content_id='reel1'");
   ready(monday+60000);assert.equal((await tickDiterAlarm(env,monday+60000)).note,'cooldown');
   for(let i=0;i<3;i++) {
-    const now=i<2 ? monday+(i+1)*90*60000 : monday+24*60*60000;ready(now);
+    const now=[monday+60*60000,monday+11*60*60000,monday+24*60*60000][i];ready(now);
     assert.equal((await tickDiterAlarm(env,now)).accepted,true);
     const job=sqlite.prepare("SELECT * FROM ugc_reel_jobs WHERE content_id='reel2'").get();
     assert.equal((await request('/reel-jobs/reel2/release',{claim_id:job.claim_id,error:'No authenticated upload access'})).status,200);
   }
-  const after=monday+24*60*60000+90*60000;ready(after);assert.equal((await tickDiterAlarm(env,after)).note,'empty');
+  const after=monday+24*60*60000+60*60000;ready(after);assert.equal((await tickDiterAlarm(env,after)).note,'empty');
   sqlite.exec('DELETE FROM ugc_reel_jobs');
 });
 test('three failures quarantine a red reel without losing proofs or stopping the next job',async()=>{

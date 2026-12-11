@@ -6,6 +6,12 @@ export const BASKETS_KEY = 'ozon:promotion-monitor:baskets:completed-days:v1';
 const LEASE_KEY = 'ozon:promotion-monitor:baskets:attempt';
 // Seller API FAQ: /v1/analytics/data is limited to one request per minute.
 const MIN_INTERVAL_MS = 60000;
+
+export class BasketRateLimitError extends Error {
+  constructor(readonly retryAfterMs: number | null) {
+    super('Ozon read /v1/analytics/data: HTTP 429');
+  }
+}
 export function basketDays(at: number) {
   const day = 86400000;
   const yesterday = new Date(at + 3 * 3600000 - day).toISOString().slice(0, 10);
@@ -80,24 +86,37 @@ export async function readDailyBaskets(request: RequestOzon, sourceMap: Map<stri
       resolved_source_skus: resolved, ignored_zero_unmapped_skus: [...ignoredZero] } };
 }
 
-export async function loadDailyBaskets(db: D1Database, request: RequestOzon, sourceMap: Map<string, number>, productIds: number[], at: number, expectedOffers?: Map<number, string>) {
+export async function loadDailyBaskets(db: D1Database, request: RequestOzon, sourceMap: Map<string, number>, productIds: number[], at: number, expectedOffers?: Map<number, string>, retry?: { now: () => number; sleep: (ms: number) => Promise<void> }) {
   const saved = await db.prepare('SELECT value FROM crm_sync_state WHERE key=?').bind(BASKETS_KEY).first<{ value: string }>();
   let cached: BasketSnapshot | null = null;
   if (saved) { try { cached = JSON.parse(saved.value); } catch { /* invalid cache cannot become zero */ } }
   if (cached?.period.yesterday !== basketDays(at).yesterday || cached?.period.day_before_yesterday !== basketDays(at).day_before_yesterday) cached = null;
   if (cached && at - Date.parse(cached.as_of) < MIN_INTERVAL_MS) return { snapshot: cached, stale: false, error: undefined };
-  // Atomic shared claim across the timer and interactive ERP refresh. Keep the
-  // attempt timestamp even on failure so a 429 cannot become a retry loop.
-  const claim = await db.prepare(`INSERT INTO crm_sync_state(key,value,updated_at) VALUES(?,?,?)
+  // The worker and interactive refreshes share an atomic one-minute claim.
+  // Every scheduled retry has to acquire the same claim again.
+  const claimAttempt = (stamp: number) => db.prepare(`INSERT INTO crm_sync_state(key,value,updated_at) VALUES(?,?,?)
     ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at
-    WHERE crm_sync_state.updated_at <= ? RETURNING key`).bind(LEASE_KEY, String(at), at, at - MIN_INTERVAL_MS).first();
+    WHERE crm_sync_state.updated_at <= ? RETURNING key`).bind(LEASE_KEY, String(stamp), stamp, stamp - MIN_INTERVAL_MS).first();
+  let stamp = at;
+  let claim = await claimAttempt(stamp);
   if (!claim) return { snapshot: cached, stale: Boolean(cached), error: cached ? 'Показан последний успешный срез корзин' : 'Корзины обновляются; запрос ограничен Ozon' };
-  try {
-    const snapshot = await readDailyBaskets(request, sourceMap, productIds, at, expectedOffers);
-    await db.prepare('INSERT INTO crm_sync_state(key,value,updated_at) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at')
-      .bind(BASKETS_KEY, JSON.stringify(snapshot), at).run();
-    return { snapshot, stale: false, error: undefined };
-  } catch (e) {
-    return { snapshot: cached, stale: Boolean(cached), error: e instanceof Error ? e.message : 'Ozon baskets unavailable' };
+  for (let attempt = 1; ; attempt++) {
+    try {
+      const snapshot = await readDailyBaskets(request, sourceMap, productIds, at, expectedOffers);
+      snapshot.as_of = new Date(stamp).toISOString();
+      await db.prepare('INSERT INTO crm_sync_state(key,value,updated_at) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at WHERE excluded.updated_at >= crm_sync_state.updated_at')
+        .bind(BASKETS_KEY, JSON.stringify(snapshot), stamp).run();
+      return { snapshot, stale: false, error: undefined };
+    } catch (e) {
+      const error = e instanceof Error ? e.message : 'Ozon baskets unavailable';
+      if (!retry || !(e instanceof BasketRateLimitError) || attempt >= 3) return { snapshot: cached, stale: Boolean(cached), error };
+      await retry.sleep(Math.max(MIN_INTERVAL_MS, e.retryAfterMs ?? 0));
+      stamp = retry.now();
+      // Do not request the old day pair after midnight or compete with a live
+      // attempt that acquired the next minute while this worker was waiting.
+      if (basketDays(stamp).yesterday !== basketDays(at).yesterday) return { snapshot: cached, stale: Boolean(cached), error };
+      claim = await claimAttempt(stamp);
+      if (!claim) return { snapshot: cached, stale: Boolean(cached), error };
+    }
   }
 }

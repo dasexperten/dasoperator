@@ -99,7 +99,7 @@ export async function runWbNews(env, daysBack = 1, cell = { hour: 4 }) {
   const selected = review?.decisions?.filter(x => x.status === "new_knowledge") || [];
   const relevant = review?.decisions?.filter(x => x.status === "new_knowledge" || x.status === "relevant_known") || [];
   const consultations = Array.isArray(review?.consultations) ? review.consultations : [];
-  const line = error || `Новости WB: прочитано ${review.reviewed}, важных ${relevant.length}, новых знаний ${selected.length}, консультаций ${consultations.length} · DeepSeek`;
+  const line = error || `Новости WB: прочитано ${review.reviewed}, важных ${relevant.length}, новых знаний ${selected.length}, консультаций ${consultations.length}${review.model ? ` · ${review.model}` : ""}`;
   const findings = relevant.map(x => `${x.title}: ${x.summary}`).join("\n\n") || "Важных новых сообщений нет.";
   const expertNotes = consultations.map(x => `${x.name} — ${x.title}: ${x.analysis}${x.next_action ? ` Следующий шаг: ${x.next_action}` : ""}${x.task_id ? ` (задача ${x.task_id})` : ""}`).join("\n\n");
   // Keyword matches do not establish that a WB warehouse serves our business.

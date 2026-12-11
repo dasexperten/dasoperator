@@ -42,14 +42,20 @@ const json = (o, s = 200) =>
   new Response(JSON.stringify(o, null, 2), { status: s, headers: { 'Content-Type': 'application/json' } });
 
 async function loadCanon(env) {
-  const res = await fetch(`https://api.github.com/repos/${REPO}/contents/${CANON_PATH}`, {
-    headers: {
-      Authorization: `Bearer ${env.GITHUB_TOKEN}`,
-      Accept: 'application/vnd.github+json',
-      'User-Agent': 'care-canon'
-    }
-  });
-  if (!res.ok) throw new Error(`canon file unreachable: github ${res.status}`);
+  const url = `https://api.github.com/repos/${REPO}/contents/${CANON_PATH}`;
+  const headers = {
+    Authorization: `Bearer ${env.GITHUB_TOKEN}`,
+    Accept: 'application/vnd.github+json',
+    'User-Agent': 'care-canon',
+  };
+  let res;
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    res = await fetch(url, { headers, signal: AbortSignal.timeout(12000) });
+    if (res.ok) break;
+    if (attempt === 3 || res.status < 500) throw new Error(`canon file unreachable: github ${res.status}`);
+    await res.body?.cancel().catch(() => undefined);
+    await new Promise(resolve => setTimeout(resolve, attempt * 1000));
+  }
   const meta = await res.json();
   const md = new TextDecoder().decode(
     Uint8Array.from(atob(meta.content.replace(/\n/g, '')), (c) => c.charCodeAt(0))

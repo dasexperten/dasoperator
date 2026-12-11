@@ -2,8 +2,8 @@
 // boosting, overlapping prices and lost support. No Ozon write endpoints.
 import { readActionProducts } from '../../api/src/lib/ozon-actions';
 // @ts-expect-error shared Seller API reader is a plain JS module
-import { fetchOzonRead } from '../_marketplace/ozon-read-retry.mjs';
-import { loadDailyBaskets, BASKETS_KEY } from './baskets';
+import { fetchOzonRead, retryAfterMilliseconds } from '../_marketplace/ozon-read-retry.mjs';
+import { loadDailyBaskets, BASKETS_KEY, BasketRateLimitError } from './baskets';
 
 export const REPORT_KEY = 'ozon:promotion-monitor:latest';
 type Env = { DB: D1Database; OZON_API_KEY?: string; OZON_CLIENT_ID?: string;
@@ -115,7 +115,7 @@ export async function readSameCutoffSales(request: RequestOzon, at: number) {
     price_basis: 'Цена в строке заказа продавца, RUB; отмены и выкупы площадкой исключены' } };
 }
 
-export async function runPromotionMonitor(env: Env, requestOverride?: RequestOzon) {
+export async function runPromotionMonitor(env: Env, requestOverride?: RequestOzon, { retryBaskets = false } = {}) {
   const at = Date.now(), snapshot_at = new Date(at).toISOString();
   const request: RequestOzon = requestOverride ?? (async (path, body) => {
     // An explicit read allowlist also protects this read-only monitor if an old
@@ -130,6 +130,11 @@ export async function runPromotionMonitor(env: Env, requestOverride?: RequestOzo
     const r: Response = path === '/v2/actions/products' || path === '/v2/actions/candidates'
       ? (await fetchOzonRead(url, init, { attempts: 3, timeoutMs: 15_000 })).response
       : await fetch(url, init);
+    if (path === '/v1/analytics/data' && r.status === 429) {
+      const retryAfterMs = retryAfterMilliseconds(r.headers);
+      await r.body?.cancel().catch(() => undefined);
+      throw new BasketRateLimitError(retryAfterMs);
+    }
     if (!r.ok) throw Error(`Ozon read ${path}: HTTP ${r.status}`);
     return r.json();
   });
@@ -191,7 +196,8 @@ export async function runPromotionMonitor(env: Env, requestOverride?: RequestOzo
   }
   let sales: Awaited<ReturnType<typeof readSameCutoffSales>> | null = null, sales_error: string | undefined;
   try { sales = await readSameCutoffSales(request, at); } catch (e) { sales_error = e instanceof Error ? e.message : 'Ozon sales unavailable'; }
-  const baskets = await loadDailyBaskets(env.DB, request, sourceMap, ids, Date.now(), new Map([...catalog].map(([id, row]) => [id, row.offer_id])));
+  const baskets = await loadDailyBaskets(env.DB, request, sourceMap, ids, Date.now(), new Map([...catalog].map(([id, row]) => [id, row.offer_id])),
+    retryBaskets ? { now: Date.now, sleep: ms => new Promise(resolve => setTimeout(resolve, ms)) } : undefined);
   const rows = [...catalog.values()].map(row => {
     const boost = summarizeBoost(row.memberships), active = row.memberships.filter((m: any) => m.status === 'active' && !m.is_quarantined);
     if (row.memberships.some((m: any) => m.is_quarantined)) row.issues.push('Карантин в акции');
@@ -230,6 +236,6 @@ export async function runPromotionMonitor(env: Env, requestOverride?: RequestOzo
       prior_snapshot_at: previous?.snapshot_at ?? null, orders: sales?.coverage ?? null,
       gaps: ['Проценты неэластичных акций без current_boost не установлены', 'Стратегии, скидки от количества и персональные разрешённые минимумы требуют предметной проверки'],
       mode: 'read_only', actions_taken: 0 } };
-  await env.DB.prepare('INSERT INTO crm_sync_state(key,value,updated_at) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at').bind(REPORT_KEY, JSON.stringify(report), at).run();
+  await env.DB.prepare('INSERT INTO crm_sync_state(key,value,updated_at) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at WHERE excluded.updated_at >= crm_sync_state.updated_at').bind(REPORT_KEY, JSON.stringify(report), at).run();
   return report;
 }

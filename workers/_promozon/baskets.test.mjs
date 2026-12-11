@@ -9,7 +9,7 @@ import { pathToFileURL, fileURLToPath } from 'node:url';
 const require = createRequire(import.meta.url), { build } = require(require.resolve('esbuild', { paths: [process.cwd() + '/api'] }));
 const dir = mkdtempSync(join(tmpdir(), 'ozon-baskets-'));
 await build({ entryPoints: [fileURLToPath(new URL('./baskets.ts', import.meta.url))], bundle: true, platform: 'node', format: 'esm', outfile: join(dir, 'baskets.mjs') });
-const { basketDays, readDailyBaskets, loadDailyBaskets } = await import(pathToFileURL(join(dir, 'baskets.mjs')));
+const { basketDays, readDailyBaskets, loadDailyBaskets, BasketRateLimitError } = await import(pathToFileURL(join(dir, 'baskets.mjs')));
 test.after(() => rmSync(dir, { recursive: true, force: true }));
 const at = Date.parse('2026-11-09T10:00:00Z');
 const line = (sku, date, n) => ({ dimensions: [{ id: String(sku) }, { id: date }], metrics: [n] });
@@ -87,4 +87,37 @@ test('a prior completed-day pair is not relabeled after Moscow midnight', async 
   await loadDailyBaskets(db, async () => ({ result: { data: rows } }), map, [1, 2], at);
   const failed = await loadDailyBaskets(db, async () => { throw Error('source unavailable'); }, map, [1, 2], at + 86400000);
   assert.equal(failed.snapshot, null);
+});
+
+test('scheduled 429 retries acquire a new shared slot and keep the original Moscow dates', async () => {
+  const db = database(), waits = [], seen = [];
+  let clock = at;
+  const req = async (_path, body) => {
+    seen.push([body.date_from, body.date_to]);
+    if (seen.length < 3) throw new BasketRateLimitError(1000);
+    return { result: { data: rows } };
+  };
+  const result = await loadDailyBaskets(db, req, new Map(map), [1, 2], at, undefined, {
+    now: () => clock, async sleep(ms) { waits.push(ms); clock += ms; },
+  });
+  assert.deepEqual(waits, [60000, 60000]);
+  assert.deepEqual(seen, Array.from({ length: 3 }, () => ['2026-11-07', '2026-11-08']));
+  assert.equal(result.snapshot.as_of, new Date(clock).toISOString());
+});
+
+test('a browser refresh that owns the next slot prevents a scheduled duplicate', async () => {
+  const db = database();
+  let clock = at, scheduled = 0, interactive = 0;
+  const result = await loadDailyBaskets(db, async () => { scheduled++; throw new BasketRateLimitError(null); },
+    new Map(map), [1, 2], at, undefined, {
+      now: () => clock,
+      async sleep(ms) {
+        clock += ms;
+        await loadDailyBaskets(db, async () => { interactive++; return { result: { data: rows } }; },
+          new Map(map), [1, 2], clock);
+      },
+    });
+  assert.equal(scheduled, 1);
+  assert.equal(interactive, 1);
+  assert.equal(result.snapshot, null);
 });

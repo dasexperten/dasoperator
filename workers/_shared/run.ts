@@ -32,6 +32,7 @@ interface RunReport extends RunOutcome {
   runKey?: string;
   jobOk?: boolean;
   journalError?: 'insert' | 'finish';
+  duplicateSlot?: true;
   apiPending?: boolean;
   apiOwned?: boolean;
   localPending?: boolean;
@@ -79,11 +80,11 @@ export async function runLogged<E extends BaseEnv>(env: E, worker: string, cron:
       }
       if (existing?.api_owner) {
         phase('slot_api_pending');
-        return { ok: false, dry, runKey, apiPending: true, error: 'API accepted this slot; completion not yet confirmed' };
+        return { ok: false, dry, runKey, duplicateSlot: true, apiPending: true, error: 'API accepted this slot; completion not yet confirmed' };
       }
       if (existing?.local_owner) {
         phase('slot_local_pending');
-        return { ok: false, dry, runKey, localPending: true, error: 'Local job accepted this slot; completion not yet confirmed' };
+        return { ok: false, dry, runKey, duplicateSlot: true, localPending: true, error: 'Local job accepted this slot; completion not yet confirmed' };
       }
       // Delayed CF deliveries must not catch up historical business work. A known
       // terminal result above may be returned, but an old unclaimed slot is inert.
@@ -144,7 +145,7 @@ export async function runLogged<E extends BaseEnv>(env: E, worker: string, cron:
     if (localExecution && !calendarSkip) {
       const claim = await claimLocalRun(env.DB, worker, runKey, triggerSource, phase);
       if (claim.state === 'finished') return { ...claim.outcome, dry, runKey, localOwned: true };
-      if (claim.state === 'pending') return { ok: false, dry, runKey, localPending: true, error: 'Local job accepted this slot; completion not yet confirmed' };
+      if (claim.state === 'pending') return { ok: false, dry, runKey, duplicateSlot: true, localPending: true, error: 'Local job accepted this slot; completion not yet confirmed' };
       localOwner = claim.owner;
       phase('local_claim_finished');
     }
@@ -158,7 +159,7 @@ export async function runLogged<E extends BaseEnv>(env: E, worker: string, cron:
     } catch (error) {
       if (error instanceof ApiStepPendingError) {
         phase('slot_api_pending');
-        return { ok: false, dry, runKey, apiPending: true, error: 'API accepted this slot; completion not yet confirmed' };
+        return { ok: false, dry, runKey, duplicateSlot: true, apiPending: true, error: 'API accepted this slot; completion not yet confirmed' };
       }
       report = { ok: false, dry, runKey, error: error instanceof Error ? error.message : String(error) };
     }
@@ -220,6 +221,9 @@ export function erpWorker<E extends BaseEnv>(worker: string, job: Job<E>): Expor
       // cut the nightly UGC check about 30 seconds in (17 and 18.11: a started row, never finished).
       const work =
         runLogged(env, worker, event.cron, job, event.scheduledTime).then((r) => {
+          // A peer already owns this scheduled slot. Its terminal journal receipt
+          // remains authoritative, and this delivery has no business work to retry.
+          if (r.duplicateSlot) return;
           if (!r.ok) {
             if (r.journalError === 'finish' || r.apiPending || r.apiOwned || r.localPending || r.localOwned) {
               // An accepted API job may have completed some independent effects before
@@ -269,7 +273,7 @@ export function erpWorker<E extends BaseEnv>(worker: string, job: Job<E>): Expor
         if (cloudflareOnly(worker)) return Response.json({ ok: false, cloudflareOnly: true, error: 'This long job runs on the Cloudflare timer only' }, { status: 409 });
         const schedule = currentHttpSchedule(worker, await req.json().catch(() => null), Date.now());
         if (schedule === null) return Response.json({ ok: false, error: 'Expected a configured cron due in the current UTC minute' }, { status: 400 });
-        const report = await runLogged(env, worker, schedule.cron, job, schedule.scheduledTime, 'external_clock');
+        const { duplicateSlot: _duplicateSlot, ...report } = await runLogged(env, worker, schedule.cron, job, schedule.scheduledTime, 'external_clock');
         return Response.json({ ...report, ...schedule, triggerSource: 'external_clock' },
           { status: report.apiPending || report.localPending ? 409 : report.ok ? 200 : 503 });
       }

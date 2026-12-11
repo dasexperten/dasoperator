@@ -115,10 +115,26 @@ test('simultaneous CF ownership makes HTTP pending without duplicate effects', a
   const started = new Promise(r => entered = r), held = new Promise(r => release = r);
   f.work = async () => { entered(); await held; };
   const cf = f.cf(); await started;
-  const response = await f.http(); assert.equal(response.status, 409); assert.equal((await response.json()).apiPending, true);
+  const response = await f.http(); assert.equal(response.status, 409);
+  const report = await response.json(); assert.equal(report.apiPending, true); assert.equal('duplicateSlot' in report, false);
   assert.equal(f.effects, 1); release(); await cf;
   assert.equal((await f.http()).status, 200); assert.equal(f.effects, 1);
   assert.equal(f.sql('SELECT api_trigger_source FROM erp_cron_runs').results[0].api_trigger_source, 'cloudflare');
+});
+
+test('CF acknowledges a Direct slot already owned by the external clock', async t => {
+  const name = 'erp-ugc-direct', directCron = '*/3 * * * *', at = Date.parse('2026-12-11T17:54:38Z');
+  const f = fixture(t, { name, at }); let release, entered;
+  const held = new Promise(r => release = r), started = new Promise(r => entered = r);
+  f.work = async () => { entered(); await held; };
+  const http = f.http({ scheduledTime: minuteSlot(at), cron: directCron });
+  await started;
+  await f.cf(at, directCron);
+  assert.equal(f.effects, 1); assert.equal(f.fetches, 1); assert.equal(f.noRetries, 0);
+  assert.deepEqual(f.sql('SELECT finished_at,api_trigger_source,transport_error FROM erp_cron_runs').results,
+    [{ finished_at: null, api_trigger_source: 'external_clock', transport_error: null }]);
+  release(); assert.equal((await http).status, 200);
+  assert.equal(f.sql('SELECT ok FROM erp_cron_runs').results[0].ok, 1);
 });
 
 test('fallback can take unclaimed CF row after caller loss, with auditable winning source', async t => {
@@ -141,8 +157,8 @@ test('concurrent pre-claim transports do not label the duplicate409 as a transpo
   f.work = async () => { workEntered(); await workHeld; };
   const cf = f.cf(); await firstReady;
   const http = f.http(); await workReady;
-  const rejected = assert.rejects(cf, /completion not yet confirmed/);
-  releaseFirst(); await rejected;
+  releaseFirst(); await cf;
+  assert.equal(f.noRetries, 0);
   assert.equal(f.sql('SELECT transport_error FROM erp_cron_runs').results[0].transport_error, null);
   releaseWork(); assert.equal((await http).status, 200); assert.equal(f.effects, 1);
 });
@@ -255,11 +271,20 @@ test('local CF and external clock claim one effect with local-only provenance', 
   const first = f.cf(localAt, localCron); await started;
   const duplicate = await f.http(localBody);
   assert.equal(duplicate.status, 409); assert.equal((await duplicate.json()).localPending, true);
+  await f.cf(localAt, localCron);
+  assert.equal(f.effects, 1); assert.equal(f.noRetries, 0);
   release(); await first;
   assert.equal((await f.http(localBody)).status, 200); assert.equal(f.effects, 1);
   const row = f.sql('SELECT local_owner,local_started_at,local_trigger_source,api_owner,api_trigger_source,ok FROM erp_cron_runs').results[0];
   assert.ok(row.local_owner); assert.ok(row.local_started_at); assert.equal(row.local_trigger_source, 'cloudflare');
   assert.equal(row.api_owner, null); assert.equal(row.api_trigger_source, null); assert.equal(row.ok, 1);
+});
+
+test('CF reports a failure to finalize the slot it owns', async t => {
+  const f = fixture(t, { name: localName, at: localAt, failure: { match: /SET finished_at/, times: 3, before: true } });
+  await assert.rejects(f.cf(localAt, localCron), /Run journal finish failed/);
+  assert.equal(f.effects, 1); assert.equal(f.noRetries, 1);
+  assert.equal(f.sql('SELECT finished_at FROM erp_cron_runs').results[0].finished_at, null);
 });
 
 test('unclaimed slot inserted by CF can be executed by the local external transport', async t => {

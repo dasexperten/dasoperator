@@ -1,5 +1,6 @@
 import { wbRequest } from '../lib/wb-gateway';
 import { WB_REALIZATION_URL, wbRealizationRequest, normalizeWbFinanceRow } from './wb-finance-report';
+import { parseOzonRealizationCsv } from './ozon-realization-csv';
 // =============================================================================
 // Marketplace auto-pull pipeline — Phase 8.0
 //
@@ -372,64 +373,11 @@ async function buildFromStaging(env: Env, task: any): Promise<{ taskId: string; 
   return { taskId: task.id, action: 'unsupported', rows: 0 };
 }
 
-// =============================================================================
-// tickOzonRealization — fetch monthly realization report
-// =============================================================================
-// POST https://api-seller.ozon.ru/v2/finance/realization {month, year}
-// Single call returns full report — non-paginated. Save all rows to
-// ozon_realization_staging. CPU per tick ~= 100ms-2s depending on row count.
-// Build phase aggregates per-SKU separately to stay within Worker CPU budget.
-async function tickOzonRealization(env: Env, task: any): Promise<{ taskId: string; action: string; rows: number }> {
-  const clientId = env.OZON_CLIENT_ID;
-  const apiKey = env.OZON_API_KEY;
-  if (!clientId || !apiKey) throw new Error('Ozon credentials not configured');
-
-  // Derive month + year from period_to (YYYY-MM-DD)
-  const [y, mm] = task.period_to.split('-');
-  const month = parseInt(mm, 10);
-  const year = parseInt(y, 10);
-
-  const resp = await fetch('https://api-seller.ozon.ru/v2/finance/realization', {
-    method: 'POST',
-    headers: {
-      'Client-Id': clientId,
-      'Api-Key': apiKey,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({ month, year }),
-  });
-
-  if (!resp.ok) {
-    const errBody = await resp.text();
-    const retryCount = (task.retry_count || 0) + 1;
-    if (retryCount > 5) {
-      await env.DB.prepare(
-        'UPDATE marketplace_pull_tasks SET status=?, last_error=?, retry_count=? WHERE id=?'
-      ).bind('error', `HTTP ${resp.status}: ${errBody.slice(0, 300)}`, retryCount, task.id).run();
-      return { taskId: task.id, action: 'failed', rows: 0 };
-    }
-    const next_ts = Math.floor(Date.now() / 1000) + 120 * retryCount;
-    await env.DB.prepare(
-      'UPDATE marketplace_pull_tasks SET next_attempt_at=?, last_error=?, retry_count=? WHERE id=?'
-    ).bind(next_ts, `HTTP ${resp.status}`, retryCount, task.id).run();
-    return { taskId: task.id, action: 'http_error', rows: 0 };
-  }
-
-  const data = await resp.json() as any;
-  const rows = data?.result?.rows || [];
-  console.log(`[mp-pull:ozon-realization] fetched ${rows.length} rows for ${task.id}`);
-
-  // Owner 2026-12-03: an empty realization report never overwrites the month.
-  // The build step replaces an existing OZN-...-MONTHLY operation in place, so a
-  // 200 with no rows would wipe entered lines and write 0 RUB. Stop the task as
-  // an error and fail the run loudly; a person reconciles with the Ozon cabinet.
-  if (rows.length === 0) {
-    await env.DB.prepare(
-      'UPDATE marketplace_pull_tasks SET status=?, last_error=? WHERE id=?'
-    ).bind('error', 'empty_realization_report: Ozon returned 0 rows, nothing written', task.id).run();
-    throw new Error(`Ozon realization ${task.period_to}: empty report, nothing written (${task.id})`);
-  }
-
+async function stageOzonRealizationRows(
+  env: Env,
+  task: any,
+  rows: any[],
+): Promise<{ taskId: string; action: string; rows: number }> {
   // Save to staging in batches of 100 to stay within CPU budget
   if (rows.length > 0) {
     const stmts: any[] = [];
@@ -470,10 +418,168 @@ async function tickOzonRealization(env: Env, task: any): Promise<{ taskId: strin
   const now_ts = Math.floor(Date.now() / 1000);
   await env.DB.prepare(
     `UPDATE marketplace_pull_tasks
-     SET status='fetched', rows_collected=?, next_attempt_at=?
+     SET status='fetched', rows_collected=?, pagination_token=NULL, last_error=NULL, next_attempt_at=?
      WHERE id=?`
   ).bind(rows.length, now_ts, task.id).run();
   return { taskId: task.id, action: 'fetch_complete', rows: rows.length };
+}
+
+async function failEmptyOzonRealization(env: Env, task: any): Promise<never> {
+  await env.DB.prepare(
+    'UPDATE marketplace_pull_tasks SET status=?, last_error=? WHERE id=?'
+  ).bind('error', 'empty_realization_report: Ozon returned 0 rows, nothing written', task.id).run();
+  throw new Error(`Ozon realization ${task.period_to}: empty report, nothing written (${task.id})`);
+}
+
+async function handleOzonHttpError(env: Env, task: any, resp: Response): Promise<{ taskId: string; action: string; rows: number }> {
+  const errBody = await resp.text();
+  const retryCount = (task.retry_count || 0) + 1;
+  if (retryCount > 5) {
+    await env.DB.prepare(
+      'UPDATE marketplace_pull_tasks SET status=?, last_error=?, retry_count=? WHERE id=?'
+    ).bind('error', `HTTP ${resp.status}: ${errBody.slice(0, 300)}`, retryCount, task.id).run();
+    return { taskId: task.id, action: 'failed', rows: 0 };
+  }
+  const next_ts = Math.floor(Date.now() / 1000) + 120 * retryCount;
+  await env.DB.prepare(
+    'UPDATE marketplace_pull_tasks SET next_attempt_at=?, last_error=?, retry_count=? WHERE id=?'
+  ).bind(next_ts, `HTTP ${resp.status}`, retryCount, task.id).run();
+  return { taskId: task.id, action: 'http_error', rows: 0 };
+}
+
+// =============================================================================
+// tickOzonRealization — fetch monthly realization report
+// =============================================================================
+// Primary: POST /v2/finance/realization {month, year}.
+// Fallback (when /v2/finance/realization returns 0 rows, as seen from Nov 2026):
+//   1. POST /v1/report/finance/realization/list {from, to} -> report number
+//   2. POST /v1/report/finance/realization/number/create {number} -> report code
+//   3. Poll POST /v1/report/info {code} (stored in pagination_token) -> CSV URL
+//   4. Parse CSV and stage rows identically to /v2/finance/realization.
+async function tickOzonRealization(env: Env, task: any): Promise<{ taskId: string; action: string; rows: number }> {
+  const clientId = env.OZON_CLIENT_ID;
+  const apiKey = env.OZON_API_KEY;
+  if (!clientId || !apiKey) throw new Error('Ozon credentials not configured');
+
+  const ozonHeaders = {
+    'Client-Id': clientId,
+    'Api-Key': apiKey,
+    'Content-Type': 'application/json',
+  };
+
+  // Phase B: If a report code is already stored in pagination_token, poll /v1/report/info
+  if (task.pagination_token) {
+    const infoResp = await fetch('https://api-seller.ozon.ru/v1/report/info', {
+      method: 'POST',
+      headers: ozonHeaders,
+      body: JSON.stringify({ code: task.pagination_token }),
+    });
+    if (!infoResp.ok) {
+      return await handleOzonHttpError(env, task, infoResp);
+    }
+    const infoData = await infoResp.json() as any;
+    const result = infoData?.result || {};
+    const status = String(result.status || '').toLowerCase();
+
+    if (status === 'failed') {
+      await env.DB.prepare(
+        'UPDATE marketplace_pull_tasks SET status=?, last_error=?, pagination_token=NULL WHERE id=?'
+      ).bind('error', String(result.error || 'report_failed').slice(0, 300), task.id).run();
+      return { taskId: task.id, action: 'failed', rows: 0 };
+    }
+
+    if (status !== 'success' || !result.file) {
+      const retryCount = (task.retry_count || 0) + 1;
+      if (retryCount > 20) {
+        await env.DB.prepare(
+          'UPDATE marketplace_pull_tasks SET status=?, last_error=?, retry_count=?, pagination_token=NULL WHERE id=?'
+        ).bind('error', `report_timeout: status=${status || 'unknown'}`, retryCount, task.id).run();
+        return { taskId: task.id, action: 'failed', rows: 0 };
+      }
+      const next_ts = Math.floor(Date.now() / 1000) + 30;
+      await env.DB.prepare(
+        'UPDATE marketplace_pull_tasks SET status=?, next_attempt_at=?, retry_count=? WHERE id=?'
+      ).bind('fetching', next_ts, retryCount, task.id).run();
+      return { taskId: task.id, action: 'report_processing', rows: 0 };
+    }
+
+    const csvResp = await fetch(result.file);
+    if (!csvResp.ok) {
+      return await handleOzonHttpError(env, task, csvResp);
+    }
+    const csvText = await csvResp.text();
+    const rows = parseOzonRealizationCsv(csvText);
+    console.log(`[mp-pull:ozon-realization-csv] parsed ${rows.length} rows for ${task.id}`);
+
+    // Owner 2026-12-03: an empty realization report never overwrites the month.
+    if (rows.length === 0) {
+      return await failEmptyOzonRealization(env, task);
+    }
+    return await stageOzonRealizationRows(env, task, rows);
+  }
+
+  // Phase A: Try legacy /v2/finance/realization first
+  const [y, mm] = task.period_to.split('-');
+  const month = parseInt(mm, 10);
+  const year = parseInt(y, 10);
+
+  const resp = await fetch('https://api-seller.ozon.ru/v2/finance/realization', {
+    method: 'POST',
+    headers: ozonHeaders,
+    body: JSON.stringify({ month, year }),
+  });
+
+  if (!resp.ok) {
+    return await handleOzonHttpError(env, task, resp);
+  }
+
+  const data = await resp.json() as any;
+  const rows = data?.result?.rows || [];
+  console.log(`[mp-pull:ozon-realization] fetched ${rows.length} rows for ${task.id}`);
+
+  if (rows.length > 0) {
+    return await stageOzonRealizationRows(env, task, rows);
+  }
+
+  // Fallback: /v1/report/finance/realization/list -> /v1/report/finance/realization/number/create
+  const listResp = await fetch('https://api-seller.ozon.ru/v1/report/finance/realization/list', {
+    method: 'POST',
+    headers: ozonHeaders,
+    body: JSON.stringify({ from: task.period_from, to: task.period_to }),
+  });
+  if (!listResp.ok) {
+    return await handleOzonHttpError(env, task, listResp);
+  }
+  const listData = await listResp.json() as any;
+  const reports = listData?.reports || listData?.result?.reports || [];
+  if (!Array.isArray(reports) || reports.length === 0 || !reports[0]?.number) {
+    // Owner 2026-12-03: an empty realization report never overwrites the month.
+    return await failEmptyOzonRealization(env, task);
+  }
+
+  const reportNumber = String(reports[0].number);
+  const createResp = await fetch('https://api-seller.ozon.ru/v1/report/finance/realization/number/create', {
+    method: 'POST',
+    headers: ozonHeaders,
+    body: JSON.stringify({ number: reportNumber }),
+  });
+  if (!createResp.ok) {
+    return await handleOzonHttpError(env, task, createResp);
+  }
+  const createData = await createResp.json() as any;
+  const code = createData?.code || createData?.result?.code;
+  if (!code) {
+    return await failEmptyOzonRealization(env, task);
+  }
+
+  const now_ts = Math.floor(Date.now() / 1000);
+  await env.DB.prepare(
+    `UPDATE marketplace_pull_tasks
+     SET status='fetching', pagination_token=?, last_error=NULL, retry_count=0, next_attempt_at=?
+     WHERE id=?`
+  ).bind(String(code), now_ts + 15, task.id).run();
+  console.log(`[mp-pull:ozon-realization] requested report #${reportNumber} code=${code} for ${task.id}`);
+  return { taskId: task.id, action: 'report_requested', rows: 0 };
 }
 
 // =============================================================================

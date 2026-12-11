@@ -638,6 +638,23 @@ export async function handleScheduled(
     }
 
 
+    // Daily morning Ozon Performance stock guard — 04:30 UTC (07:30 МСК / 08:30 Еревана).
+    // Pauses SKUs with free stock < 30 from active SKU campaigns and restores them
+    // with their original bid once free stock recovers to >= 30.
+    const nowUtc = new Date(event.scheduledTime);
+    if (nowUtc.getUTCHours() === 4 && nowUtc.getUTCMinutes() >= 30 && nowUtc.getUTCMinutes() < 45) {
+      try {
+        const { runOzonPerfStockGuard } = await import('./lib/ozon-perf-stock-guard');
+        const guardRes = await runOzonPerfStockGuard(env);
+        console.log(`[cron:ozon-perf-stock-guard] ${JSON.stringify(guardRes)}`);
+        await recordErpRecovery(env, 'ozon_perf_stock_guard');
+      } catch (e) {
+        recordFailure(e);
+        console.error('[cron:ozon-perf-stock-guard] failed:', e);
+        await reportCronFailure(env, 'ozon_perf_stock_guard', e, { cron: '*/15 * * * *', slot: '04:30 UTC' });
+      }
+    }
+
     // The model-free steps of this slot run in their own erp-* workers (api/src/cron-steps.ts):
     // promo refill, marketplace pull, mail index, .ru track, .ru orders, loyalty keys.
     // The RetailCRM export finished (crm_sync_state retailcrm:orders_page = done) and was removed.

@@ -27,6 +27,8 @@ export interface ManualOrder {
   shipping_gross: number;
   shipping_discount: number;
   total_gross: number;
+  // Variant A (Owner 2026-12-16): 0-VND promotional sample under Decree 181/2025 Art 6 cl 2.
+  promo_sample?: boolean;
 }
 // EasyInvoice (SoftDreams, Hung Nguyen, Zalo "API SUPPORT FOR ARAM BADALYAN",
 // 2 Dec 2026): consumer without tax code and without information.
@@ -114,15 +116,19 @@ export function normalizeOrder(input: unknown): ManualOrder {
     throw new Error("buyer_kind_required");
   if (!Array.isArray(v.items) || !v.items.length || v.items.length > 100)
     throw new Error("items_required");
+  const promoSample = v.promo_sample === true;
   const items = v.items.map((x: any) => {
     const rate = integer(x.vat_rate, "vat_rate");
     if (![0, 5, 8, 10].includes(rate)) throw new Error("vat_rate_unsupported");
+    if (promoSample && rate !== 0) throw new Error("promo_sample_vat_rate_must_be_zero");
+    const grossAmount = integer(x.gross_amount, "gross_amount", promoSample ? 0 : 1);
+    if (promoSample && grossAmount !== 0) throw new Error("promo_sample_gross_must_be_zero");
     return {
       sku: textField(x.sku, "sku", 80),
       name: textField(x.name, "product_name"),
       unit: textField(x.unit, "unit", 40),
       quantity: integer(x.quantity, "quantity", 1),
-      gross_amount: integer(x.gross_amount, "gross_amount", 1),
+      gross_amount: grossAmount,
       vat_rate: rate,
       vat_evidence_ref: textField(x.vat_evidence_ref, "vat_evidence_ref", 2000),
     };
@@ -133,7 +139,8 @@ export function normalizeOrder(input: unknown): ManualOrder {
   const shipping_discount = integer(v.shipping_discount, "shipping_discount");
   if (shipping_gross !== shipping_discount)
     throw new Error("nonzero_shipping_requires_fiscal_line_mapping");
-  const total_gross = integer(v.total_gross, "total_gross", 1);
+  const total_gross = integer(v.total_gross, "total_gross", promoSample ? 0 : 1);
+  if (promoSample && total_gross !== 0) throw new Error("promo_sample_total_must_be_zero");
   if (items.reduce((s, x) => s + x.gross_amount, 0) !== total_gross)
     throw new Error("order_total_mismatch");
   // The current tenant's validated template uses one header rate. Mixed-rate
@@ -167,6 +174,7 @@ export function normalizeOrder(input: unknown): ManualOrder {
     shipping_gross,
     shipping_discount,
     total_gross,
+    ...(promoSample ? { promo_sample: true } : {}),
   };
   if (v.swifthub_order_id)
     order.swifthub_order_id = textField(
@@ -280,7 +288,7 @@ export function orderXml(
         "<Product>" +
         tag("Code", l.sku) +
         tag("No", i + 1) +
-        tag("Feature", 1) +
+        tag("Feature", order.promo_sample ? 2 : 1) +
         tag("ProdName", l.name) +
         tag("ProdUnit", l.unit) +
         tag("ProdQuantity", l.quantity) +

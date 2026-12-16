@@ -38,7 +38,7 @@ EASYINVOICE_SERIAL = ""
 VN_BRIDGE_SUBMIT = "1"
 # Orders issued per run (cap 20).
 VN_BRIDGE_SUBMIT_LIMIT = "20"
-VN_BRIDGE_ELIGIBLE_STATUSES = '{"shopee":["Completed","Order Received","Delivered"],"lazada":["Confirmed","Delivered"]}'
+VN_BRIDGE_ELIGIBLE_STATUSES = '{"shopee":["Completed","Order Received","Delivered"],"lazada":["Confirmed","Delivered"],"tiktok":["DELIVERED","COMPLETED"]}'
 # VAT rate is finance configuration (Justina, 2026-12-02): 8 % reduced rate.
 VN_BRIDGE_VAT_RATE = "8"
 VN_BRIDGE_VAT_EVIDENCE_REF = "Nghị định 174/2025/NĐ-CP, Điều 1 khoản 2 điểm a; hiệu lực 01.07.2025–31.12.2026"

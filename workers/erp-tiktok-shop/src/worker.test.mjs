@@ -9,6 +9,7 @@ import {SHOP,SHOP_ID,signedUrl,now} from './provider.mjs';
 function fixture() {
   const sql = new DatabaseSync(':memory:');
   sql.exec(readFileSync(new URL('../../../db/migrations/0167_tiktok_shop_orders.sql',import.meta.url),'utf8'));
+  sql.exec(readFileSync(new URL('../../../db/migrations/0173_tiktok_shop_payment_json.sql',import.meta.url),'utf8'));
   const DB = {
     prepare(query) {return {bind(...args) {const s=sql.prepare(query);return {
       first:async()=>s.get(...args) ?? null, run:async()=>({meta:s.run(...args)}),
@@ -34,7 +35,8 @@ test('authorize only the specified shop, reject replay and import eligible order
   let shopId='unrelated',orderStatus='AWAITING_SHIPMENT',badPage=false,terminalPages=0;
   const windows=[];
   const order={id:'7000000000000000001',create_time:cutoff,update_time:now()-100,status:orderStatus,
-    buyer_email:'private',payment:{currency:'VND',total_amount:'12000'},line_items:[{id:'1',seller_sku:'DE210',quantity:1}]};
+    buyer_email:'private',payment:{currency:'VND',original_total_product_price:'199000',seller_discount:'20000',platform_discount:'10000',sub_total:'169000',total_amount:'169000'},
+    line_items:[{id:'1',seller_sku:'DE210',quantity:1,original_price:'199000',seller_discount:'20000',platform_discount:'10000',sale_price:'169000'}]};
   t.mock.method(globalThis,'fetch',async(url,init)=>{
     const path=new URL(url).pathname;
     let data;
@@ -82,6 +84,10 @@ test('authorize only the specified shop, reject replay and import eligible order
   assert.equal(rows.length,2);
   assert.deepEqual(rows.map(o=>o.created_at).sort(),[cutoff,cutoff+1]);
   assert.equal(rows[0].status,'DELIVERED');
+  const pay=JSON.parse(rows[0].payment_json);
+  assert.equal(pay.original_total_product_price,'199000');
+  assert.equal(pay.seller_discount,'20000');
+  assert.equal(pay.platform_discount,'10000');
   sql.exec('CREATE TABLE erp_cron_runs (worker,cron,started_at,finished_at,ok,rows,note,error)');
   await worker.scheduled({scheduledTime:Date.now(),cron:'41 * * * *'},env);
   assert.equal(sql.prepare('SELECT rows FROM erp_cron_runs').get().rows,2);

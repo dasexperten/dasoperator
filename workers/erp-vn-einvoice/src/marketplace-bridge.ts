@@ -117,7 +117,21 @@ export interface BridgeConfig {
 export const DEFAULT_ELIGIBLE: Record<string, string[]> = {
   shopee: ["Completed", "Order Received", "Delivered"],
   lazada: ["Confirmed", "Delivered"],
+  tiktok: ["DELIVERED", "COMPLETED"],
 };
+export const PROMO_SAMPLE_VAT_EVIDENCE_REF =
+  "Khoản 2 Điều 6 Nghị định 181/2025/NĐ-CP; Điều 8 Nghị định 81/2018/NĐ-CP; khoản 3 Điều 1 Nghị định 128/2024/NĐ-CP (Owner 16.12.2026, Variant A)";
+export interface TikTokOrderRow {
+  shop_code: string;
+  order_id: string;
+  status: string;
+  created_at: number;
+  updated_at: number;
+  currency: string | null;
+  total_amount: string | null;
+  line_items: string;
+  payment_json: string | null;
+}
 export const EXCLUDED_STATUSES = [
   "Cancelled",
   "Canceled",
@@ -410,19 +424,228 @@ export async function loadFinance(DB: D1Database): Promise<Map<string, FinanceRo
   return map;
 }
 
+const parseVndInt = (v: unknown): number | null => {
+  if (v === undefined || v === null || v === "") return null;
+  const n = Number(v);
+  return Number.isFinite(n) && Math.round(n) === n && n >= 0 ? n : null;
+};
+
+export function classifyTikTok(
+  row: TikTokOrderRow,
+  docs: DocumentLink[],
+  cfg: BridgeConfig,
+): Candidate {
+  const channel = "tiktok";
+  const key = `${channel}:${row.order_id}`;
+  const buyerPaid = parseVndInt(row.total_amount);
+  const base = {
+    key,
+    channel,
+    order_id: row.order_id,
+    status: row.status,
+    total_amount: buyerPaid,
+  };
+  const doc = linkedDocument(docs, channel, row.order_id);
+  if (doc) {
+    const correction = correctionNeeded(docs, channel, row.order_id, row.status);
+    return {
+      ...base,
+      category: "already_documented",
+      reasons: correction
+        ? ["returned_after_invoice"]
+        : [doc.invoice_no ? "invoice_issued" : `document_${doc.state}`],
+      document: { id: doc.id, state: doc.state, invoice_no: doc.invoice_no },
+      ...(correction ? { correction_needed: true } : {}),
+    };
+  }
+  if (NEVER_REISSUE.has(key))
+    return { ...base, category: "already_documented", reasons: ["never_reissue_lock"] };
+  const status = norm(row.status);
+  if (EXCLUDED_STATUSES.some((s) => norm(s) === status))
+    return { ...base, category: "not_eligible", reasons: [`status_excluded:${row.status}`] };
+  const eligible = (cfg.eligible[channel] ?? []).map(norm);
+  if (!eligible.includes(status))
+    return {
+      ...base,
+      category: "not_eligible",
+      reasons: [`status_not_in_eligible_list:${row.status ?? "null"}`],
+    };
+
+  const missing: string[] = [];
+  const rawItems = parseJson<
+    Array<{
+      seller_sku?: string;
+      product_name?: string;
+      quantity?: number;
+      original_price?: string | number | null;
+      seller_discount?: string | number | null;
+      platform_discount?: string | number | null;
+      sale_price?: string | number | null;
+    }>
+  >(row.line_items, []);
+  if (!rawItems.length) missing.push("items");
+  if (!row.created_at) missing.push("created_at");
+  const payment = parseJson<Record<string, unknown> | null>(row.payment_json ?? undefined, null);
+  if (!payment) missing.push("tiktok_payment_missing");
+
+  const facts = cfg.facts[key] ?? {};
+  const buyer = facts.buyer?.name ? facts.buyer : cfg.defaultBuyer;
+  if (!buyer?.name) missing.push("buyer_identity");
+  else if (!buyer.address && !(buyer === cfg.defaultBuyer && cfg.defaultBuyer?.address_waiver_ref))
+    missing.push(buyer === cfg.defaultBuyer ? "buyer_address_unconfirmed" : "buyer_identity");
+  const paymentMethod = facts.payment_method || cfg.paymentMethod;
+  if (!paymentMethod) missing.push("payment_method");
+  if (!cfg.unit) missing.push("unit");
+  if (missing.length) return { ...base, category: "held", reasons: missing };
+
+  const payTotal = parseVndInt(payment!.total_amount);
+  const paySub = parseVndInt(payment!.sub_total ?? 0);
+  const isPromoSample = payTotal === 0 && paySub === 0;
+
+  // Group TikTok line_items by SKU (API v202309 emits 1 line_item per unit).
+  const grouped = new Map<
+    string,
+    { sku: string; name: string; quantity: number; unit_price_original: number }
+  >();
+  for (const it of rawItems) {
+    const sku = String(it.seller_sku ?? "").trim();
+    const name = String(it.product_name ?? "").trim();
+    const qty = Number(it.quantity ?? 1);
+    const orig = isPromoSample ? 0 : parseVndInt(it.original_price);
+    if (!sku || !name || !Number.isSafeInteger(qty) || qty < 1 || (!isPromoSample && orig === null)) {
+      return { ...base, category: "held", reasons: ["tiktok_item_fields_missing"] };
+    }
+    const gKey = `${sku}|${orig ?? 0}`;
+    const cur = grouped.get(gKey);
+    if (cur) cur.quantity += qty;
+    else grouped.set(gKey, { sku, name, quantity: qty, unit_price_original: orig ?? 0 });
+  }
+  const financeItems = [...grouped.values()];
+
+  const buyerObj = {
+    kind: buyer!.kind,
+    name: buyer!.name,
+    address: buyer!.address,
+    ...("tax_code" in buyer! && buyer.tax_code ? { tax_code: buyer.tax_code } : {}),
+    ...(buyer === cfg.defaultBuyer && cfg.defaultBuyer!.address_waiver_ref
+      ? { address_waiver_ref: cfg.defaultBuyer!.address_waiver_ref }
+      : {}),
+  };
+
+  let candidate: Record<string, unknown>;
+  if (isPromoSample) {
+    candidate = {
+      source_order_id: row.order_id,
+      channel,
+      source_evidence_ref:
+        `${BRIDGE_EVIDENCE_PREFIX}tiktok_shop_orders:${row.shop_code}; order ${row.order_id}; promo_sample 0 VND (Owner 16.12.2026 Variant A)` +
+        (buyer === cfg.defaultBuyer ? `; buyer rule: ${cfg.defaultBuyer!.evidence_ref}` : ""),
+      captured_at: new Date(row.created_at * 1000).toISOString(),
+      currency: "VND",
+      buyer: buyerObj,
+      payment_method: paymentMethod,
+      items: financeItems.map((x) => ({
+        sku: x.sku,
+        name: `${x.name} (Hàng mẫu không thu tiền)`,
+        unit: cfg.unit,
+        quantity: x.quantity,
+        gross_amount: 0,
+        vat_rate: 0,
+        vat_evidence_ref: PROMO_SAMPLE_VAT_EVIDENCE_REF,
+      })),
+      shipping_gross: 0,
+      shipping_discount: 0,
+      total_gross: 0,
+      promo_sample: true,
+    };
+  } else {
+    if (cfg.vatRate === null) return { ...base, category: "held", reasons: ["vat_rate_unconfirmed"] };
+    const merchGross = parseVndInt(payment!.original_total_product_price);
+    const sellerDisc = parseVndInt(payment!.seller_discount ?? 0);
+    const platDisc = parseVndInt(payment!.platform_discount ?? 0);
+    if (merchGross === null || sellerDisc === null || platDisc === null) {
+      return { ...base, category: "held", reasons: ["tiktok_payment_fields_invalid"] };
+    }
+    const itemsSum = financeItems.reduce((s, x) => s + x.unit_price_original * x.quantity, 0);
+    if (itemsSum !== merchGross) {
+      return { ...base, category: "held", reasons: ["tiktok_items_gross_mismatch"] };
+    }
+    const invoiceGross = merchGross - sellerDisc;
+    if (invoiceGross <= 0) {
+      return { ...base, category: "held", reasons: ["finance_invoice_total_zero"] };
+    }
+    const lines = allocateLines(financeItems, sellerDisc).map((x) => ({
+      sku: x.sku,
+      name: x.name,
+      unit: cfg.unit,
+      quantity: x.quantity,
+      gross_amount: x.gross_amount,
+      vat_rate: cfg.vatRate,
+      vat_evidence_ref: cfg.vatEvidenceRef,
+    }));
+    candidate = {
+      source_order_id: row.order_id,
+      channel,
+      source_evidence_ref:
+        `${BRIDGE_EVIDENCE_PREFIX}tiktok_shop_orders:${row.shop_code}; order ${row.order_id}; ` +
+        `finance TikTok API payment_json; merchandise ${merchGross} - seller-funded ${sellerDisc} VND (platform_discount ${platDisc} VND not deducted)` +
+        (buyer === cfg.defaultBuyer ? `; buyer rule: ${cfg.defaultBuyer!.evidence_ref}` : ""),
+      captured_at: new Date(row.created_at * 1000).toISOString(),
+      currency: "VND",
+      buyer: buyerObj,
+      payment_method: paymentMethod,
+      items: lines,
+      shipping_gross: 0,
+      shipping_discount: 0,
+      total_gross: invoiceGross,
+    };
+  }
+
+  try {
+    return {
+      ...base,
+      category: "ready",
+      reasons: [],
+      amount_source: "finance",
+      order: normalizeOrder(candidate),
+    };
+  } catch (e) {
+    return {
+      ...base,
+      category: "held",
+      reasons: [`validation:${e instanceof Error ? e.message : "invalid"}`],
+    };
+  }
+}
+
 export async function candidateReport(env: BridgeEnv) {
   const cfg = bridgeConfig(env);
-  const [orders, docs, finance] = await Promise.all([
+  const loadTikTok = async (): Promise<TikTokOrderRow[]> => {
+    try {
+      const r = await env.DB.prepare(
+        `SELECT shop_code, order_id, status, created_at, updated_at, currency, total_amount, line_items, payment_json
+           FROM tiktok_shop_orders ORDER BY created_at, order_id`,
+      ).all<TikTokOrderRow>();
+      return r.results ?? [];
+    } catch {
+      return [];
+    }
+  };
+  const [orders, tiktokOrders, docs, finance] = await Promise.all([
     env.DB.prepare(
       `SELECT marketplace, shop_id, order_id, created_at, status, total_amount, items_json, source_ref
          FROM vn_marketplace_orders ORDER BY marketplace, created_at, order_id`,
     ).all<MarketplaceRow>(),
+    loadTikTok(),
     loadDocuments(env.DB),
     loadFinance(env.DB),
   ]);
-  const candidates = (orders.results ?? []).map((r) =>
-    classify(r, docs, cfg, finance.get(`${norm(r.marketplace)}:${r.order_id}`)),
-  );
+  const candidates = [
+    ...(orders.results ?? []).map((r) =>
+      classify(r, docs, cfg, finance.get(`${norm(r.marketplace)}:${r.order_id}`)),
+    ),
+    ...tiktokOrders.map((r) => classifyTikTok(r, docs, cfg)),
+  ];
   return { ok: true, summary: summarize(candidates, cfg), candidates };
 }
 
@@ -575,7 +798,15 @@ export async function bridgeRoutes(
     if (!bridgeConfig(env).submitEnabled)
       return json({ ok: false, error: "bridge_submit_disabled" }, 409);
     const asked = url.searchParams.get("limit");
-    return json(await submitRun(env as BridgeEnv & ManualEnv, asked ? Number(asked) : undefined));
+    const channel = url.searchParams.get("channel")?.trim().toLowerCase() || undefined;
+    const kind = url.searchParams.get("kind")?.trim().toLowerCase() || undefined;
+    return json(
+      await submitRun(
+        env as BridgeEnv & ManualEnv,
+        asked ? Number(asked) : undefined,
+        { channel, kind: kind === "paid" || kind === "sample" ? kind : undefined },
+      ),
+    );
   }
   return json({ ok: false, error: "not_found" }, 404);
 }
@@ -597,6 +828,7 @@ export interface SubmitOutcome {
 export async function submitRun(
   env: BridgeEnv & ManualEnv,
   askedLimit?: number,
+  filter?: { channel?: string; kind?: "paid" | "sample" },
 ) {
   const cfg = bridgeConfig(env);
   if (!cfg.submitEnabled) return { ok: false, error: "bridge_submit_disabled" };
@@ -625,6 +857,9 @@ export async function submitRun(
     for (const c of report.candidates) {
       if (outcomes.length >= limit) break;
       if (c.category !== "ready" || !c.order) continue;
+      if (filter?.channel && c.channel !== filter.channel) continue;
+      if (filter?.kind === "paid" && c.order.promo_sample) continue;
+      if (filter?.kind === "sample" && !c.order.promo_sample) continue;
       if (NEVER_REISSUE.has(c.key)) continue; // classify already excludes it
       try {
         const created = await createManualOrder(env, c.order, BRIDGE_ACTOR);

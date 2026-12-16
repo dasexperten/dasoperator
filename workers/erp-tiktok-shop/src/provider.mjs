@@ -92,10 +92,24 @@ export async function unseal(env, sealed) {
 export function orderFields(order) {
   if (typeof order.id !== 'string' || !order.id || !order.status || !Number.isSafeInteger(order.create_time)
       || !Number.isSafeInteger(order.update_time) || !Array.isArray(order.line_items)) throw new ShopError('unexpected_order_format');
-  // Whitelist only operating fields. Leave buyer identities, contact details and addresses at TikTok.
+  // Whitelist only operating & fiscal fields. Leave buyer identities, contact details and addresses at TikTok.
   const lines = order.line_items.map(i => ({id:i.id, sku_id:i.sku_id, seller_sku:i.seller_sku,
     product_id:i.product_id, product_name:i.product_name, quantity:i.quantity ?? 1,
-    sale_price:i.sale_price, currency:i.currency}));
+    original_price:i.original_price ?? null, seller_discount:i.seller_discount ?? null,
+    platform_discount:i.platform_discount ?? null, sale_price:i.sale_price, currency:i.currency}));
+  const p = order.payment && typeof order.payment === 'object' ? {
+    currency: order.payment.currency ?? null,
+    original_total_product_price: order.payment.original_total_product_price ?? null,
+    sub_total: order.payment.sub_total ?? null,
+    seller_discount: order.payment.seller_discount ?? null,
+    platform_discount: order.payment.platform_discount ?? null,
+    shipping_fee: order.payment.shipping_fee ?? null,
+    original_shipping_fee: order.payment.original_shipping_fee ?? null,
+    shipping_fee_seller_discount: order.payment.shipping_fee_seller_discount ?? null,
+    shipping_fee_platform_discount: order.payment.shipping_fee_platform_discount ?? null,
+    total_amount: order.payment.total_amount ?? null,
+  } : null;
   return [SHOP, order.id, order.status, order.create_time, order.update_time,
-    order.payment?.currency ?? null, order.payment?.total_amount ?? null, JSON.stringify(lines)];
+    order.payment?.currency ?? null, order.payment?.total_amount ?? null, JSON.stringify(lines),
+    p ? JSON.stringify(p) : null];
 }

@@ -9,11 +9,11 @@ const json = (value, status = 200) => Response.json(value, {status, headers:{'Ca
 const failure = e => e instanceof ShopError ? e.message : 'integration_error';
 const connection = db => stmt(db, 'SELECT * FROM tiktok_shop_connection WHERE shop_code=?', SHOP).first();
 const required = ['TIKTOK_ADMIN_TOKEN', 'TIKTOK_APP_KEY', 'TIKTOK_APP_SECRET', 'TIKTOK_TOKEN_KEY', 'TIKTOK_SERVICE_ID'];
-const UPSERT = `INSERT INTO tiktok_shop_orders(shop_code,order_id,status,created_at,updated_at,currency,total_amount,line_items)
-  VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(shop_code,order_id) DO UPDATE SET status=excluded.status,
+const UPSERT = `INSERT INTO tiktok_shop_orders(shop_code,order_id,status,created_at,updated_at,currency,total_amount,line_items,payment_json)
+  VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(shop_code,order_id) DO UPDATE SET status=excluded.status,
   created_at=excluded.created_at,updated_at=excluded.updated_at,currency=excluded.currency,
-  total_amount=excluded.total_amount,line_items=excluded.line_items
-  WHERE excluded.updated_at >= tiktok_shop_orders.updated_at`;
+  total_amount=excluded.total_amount,line_items=excluded.line_items,payment_json=excluded.payment_json
+  WHERE excluded.updated_at >= tiktok_shop_orders.updated_at OR tiktok_shop_orders.payment_json IS NULL`;
 
 async function lease(db) {
   const id = crypto.randomUUID();
@@ -84,7 +84,8 @@ async function sync(env) {
     }
     const through = now()-60;
     const resume = row.window_start != null && row.window_start >= FIRST_COMPANY_ORDER;
-    const incrementalStart = row.completed_until == null ? through - YEAR : row.completed_until - 300;
+    const needsPaymentBackfill = !resume && Boolean(await stmt(db,'SELECT 1 AS ok FROM tiktok_shop_orders WHERE shop_code=? AND payment_json IS NULL LIMIT 1',SHOP).first());
+    const incrementalStart = (row.completed_until == null || needsPaymentBackfill) ? FIRST_COMPANY_ORDER : row.completed_until - 300;
     let start = resume ? row.window_start : Math.max(FIRST_COMPANY_ORDER, incrementalStart);
     let end = resume ? row.window_end : Math.min(start + WEEK, through);
     let page = resume ? row.page_token : null;

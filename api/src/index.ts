@@ -11,6 +11,10 @@ import pricerRoutes from './routes/pricer';
 // !! KEEP — registered route for /api/price-types — DO NOT REMOVE on parallel edits
 import priceTypesRoutes from './routes/price-types';
 import emailRoutes from './routes/email';
+import emailSendRoutes from './routes/email-send';
+import emailReplyRoutes from './routes/email-reply';
+import emailArchiveRoutes from './routes/email-archive';
+import emailStateRoutes from './routes/email-state';
 import emailTasksRoutes from './routes/email-tasks';
 import partnersRoutes from './routes/partners';
 import partnersParseCreate from './routes/partners-parse-create';
@@ -18,6 +22,8 @@ import sequencesRoutes from './routes/sequences';
 import operationsRoutes from './routes/operations';
 import operationsImportRoutes from './routes/operations-import';
 import operationDocsRoutes from './routes/operation-docs';
+import geoPriceRoutes from './routes/geo-price';
+import pricingMatrixRoutes from './routes/pricing-matrix';
 import fxRoutes from './routes/fx';
 import contractsRoutes from './routes/contracts';
 import paymentsRoutes from './routes/payments';
@@ -51,7 +57,11 @@ import bankMatchRulesRoutes from './routes/bank-match-rules';
 import financeCategoriesRoutes from './routes/finance-categories';
 import documentExtractionsRoutes from './routes/document-extractions';
 import crmRoutes from './routes/crm';
+import crmWebsiteRoutes from './routes/crm-website';
 import metrikaRoutes from './routes/metrika';
+import ga4Routes from './routes/ga4';
+import clarityRoutes from './routes/clarity';
+import directRoutes from './routes/direct';
 import inboxRoutes from './routes/inbox';
 import inboxBankingRoutes from './routes/inbox-banking';
 import marketplaceMatchRoutes from './routes/marketplace-match';
@@ -70,8 +80,11 @@ import authRoutes from './routes/auth';
 import activityRoutes from './routes/activity';
 import chatRoutes from './routes/chat';
 import dailyDigestRoutes from './routes/daily-digest';
+import seoRoutes from './routes/seo';
+import analyticsRoutes from './routes/analytics';
 import { ok } from './lib/responses';
 import { handleScheduled } from './scheduled';
+import { handleInboundEmail } from './lib/email-inbound';
 
 const app = new Hono<{ Bindings: Env }>();
 
@@ -143,6 +156,8 @@ app.get('/api/_llm-diag', async (c) => {
 });
 
 app.route('/health', healthRoutes);
+app.route('/geo-price', geoPriceRoutes);  // public zonal price feed for dasexperten.com storefront
+app.route('/api/pricing', pricingMatrixRoutes);  // ERP: zonal pricing matrix for /crm
 app.route('/api/products', productsRoutes);
 app.route('/api/products', productsPricingRoutes);  // adds :productId/price
 app.route('/api/products', productStock);           // adds :id/stock
@@ -159,6 +174,10 @@ app.route('/api/pricer', pricerRoutes);
 // !! KEEP — /api/price-types CRUD (GET, POST, PATCH) — see api/src/routes/price-types.ts
 app.route('/api/price-types', priceTypesRoutes);
 app.route('/api/email', emailRoutes);
+app.route('/api/email', emailSendRoutes);  // adds /test — Cloudflare Email Sending (notify.dasexperten.com)
+app.route('/api/email', emailReplyRoutes);  // adds /reply — human replies via Resend (send.dasexperten.ru)
+app.route('/api/email', emailArchiveRoutes);  // adds /mailboxes* — R2 Inbox archive read API
+app.route('/api/email', emailStateRoutes);  // adds /read, /unread-count, /attention, /orders — dark UI v3
 app.route('/api/email-tasks', emailTasksRoutes);
 app.route('/api/sequences', sequencesRoutes);
 app.route('/', attachmentsRoutes);
@@ -211,18 +230,25 @@ app.route('/api/marketplace', marketplaceMatchRoutes);
 app.route('/api/bank-match-rules', bankMatchRulesRoutes);
 app.route('/api/finance-categories', financeCategoriesRoutes);
 app.route('/api/document-extractions', documentExtractionsRoutes);
+app.route('/api/crm/website', crmWebsiteRoutes);  // .com storefront (Stripe) — must come BEFORE /api/crm
 app.route('/api/crm', crmRoutes);
 app.route('/api/metrika', metrikaRoutes);
+app.route('/api/ga4', ga4Routes);
+app.route('/api/clarity', clarityRoutes);
+app.route('/api/direct', directRoutes);
 app.route('/api/inbox/banking', inboxBankingRoutes);
 app.route('/api/inbox', inboxRoutes);
 app.route('/api/freight-rfq', freightRfqRoutes);
 app.route('/api/integrations', integrationsRoutes);
 app.route('/api/loyalty', loyaltyRoutes);
 app.route('/api/chat', chatRoutes);
+app.route('/api/analytics', analyticsRoutes);
 app.route('/api/daily-digest', dailyDigestRoutes);
+app.route('/api/seo', seoRoutes);
 
 export default {
   fetch: app.fetch,
   scheduled: handleScheduled,
+  email: (message, env: Env) => handleInboundEmail(message, env),
 } satisfies ExportedHandler<Env>;
 

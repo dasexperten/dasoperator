@@ -939,6 +939,21 @@ export async function getPayments(filters?: {
   return apiGet<PaymentsListResponse>(`/api/payments${qs}`);
 }
 
+/** Home dashboard — dasexperten.com Ubersuggest snapshot (KV-cached on API). */
+export interface SiteSeoMetrics {
+  domain: string;
+  domain_authority: number;
+  backlinks: number;
+  ref_domains: number;
+  organic_traffic: number;
+  updated_at: number;
+  source: string;
+}
+
+export async function getSiteSeoMetrics(domain = 'dasexperten.com') {
+  return apiGet<SiteSeoMetrics>(`/api/seo/site-metrics?domain=${encodeURIComponent(domain)}`);
+}
+
 export async function getPayment(id: string) {
   return apiGet<Payment>(`/api/payments/${id}`);
 }
@@ -2691,6 +2706,141 @@ export interface EmailHistoryResponse {
 export async function getEmailHistory(query = 'newer_than:30d', limit = 50, offset = 0, fresh = false) {
   const freshParam = fresh ? '&fresh=1' : '';
   return apiGet<EmailHistoryResponse>(`/api/email/history?query=${encodeURIComponent(query)}&limit=${limit}&offset=${offset}${freshParam}`);
+}
+
+// ---------------------------------------------------------------------------
+// Cloudflare Inbox archive — read-only client for api/src/lib/inbox-archive.ts.
+// Independent of the Gmail/EMAILER bridge above: this reads the R2
+// Inbox/<mailbox>/... records written by the notify.dasexperten.com senders.
+// ---------------------------------------------------------------------------
+
+export interface MailboxSummary {
+  address: string;
+  count: number;
+  last_activity: string | null;
+}
+
+export interface MailboxIndexEntry {
+  key: string;
+  direction: 'sent' | 'received';
+  timestamp: string;
+  subject: string;
+  from?: string;
+  to?: string | string[];
+  messageId?: string;
+  threadId?: string;
+  origin?: 'human' | 'auto';
+  trigger?: string;
+}
+
+export interface MailboxMessageRecord {
+  direction: 'sent' | 'received';
+  address: string;
+  timestamp: string;
+  to?: string | string[];
+  from?: string;
+  cc?: string | string[];
+  bcc?: string | string[];
+  subject: string;
+  text?: string;
+  html?: string;
+  messageId?: string;
+  threadId?: string;
+}
+
+export async function getMailboxes() {
+  return apiGet<{ mailboxes: MailboxSummary[] }>('/api/email/mailboxes');
+}
+
+export async function getMailboxMessages(address: string) {
+  return apiGet<{ address: string; entries: MailboxIndexEntry[] }>(
+    `/api/email/mailboxes/${encodeURIComponent(address)}`
+  );
+}
+
+export async function getMailboxMessage(address: string, key: string) {
+  return apiGet<{ record: MailboxMessageRecord }>(
+    `/api/email/mailboxes/${encodeURIComponent(address)}/message?key=${encodeURIComponent(key)}`
+  );
+}
+
+// 2-sentence AI summary of a message body (cached server-side).
+export async function getMailboxMessageSummary(address: string, key: string) {
+  return apiGet<{ summary: string; cached: boolean }>(
+    `/api/email/mailboxes/${encodeURIComponent(address)}/summary?key=${encodeURIComponent(key)}`
+  );
+}
+
+// Human reply via Resend. Returns the bare { success, messageId } / { success,
+// error } shape the /reply endpoint emits (not the ok()/fail() envelope).
+export async function sendReply(input: {
+  to: string | string[];
+  subject: string;
+  text: string;
+  from?: string;
+  cc?: string | string[];
+  in_reply_to?: string;
+}): Promise<{ success: boolean; messageId?: string; error?: string }> {
+  const token =
+    typeof window !== 'undefined' ? window.localStorage.getItem('dx_auth_token') : null;
+  const res = await fetch(`${API_BASE}/api/email/reply`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
+    body: JSON.stringify(input),
+  });
+  try {
+    return await res.json();
+  } catch {
+    return { success: false, error: `HTTP ${res.status}` };
+  }
+}
+
+// 3-4 line "what they want" digest for the dark message screen (?v=2).
+export async function getMailboxMessageSummaryV2(address: string, key: string) {
+  return apiGet<{ summary: string; cached: boolean }>(
+    `/api/email/mailboxes/${encodeURIComponent(address)}/summary?key=${encodeURIComponent(key)}&v=2`
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Emailer Dark UI v3 — state layer (read/unread, attention, orders feed).
+// ---------------------------------------------------------------------------
+
+export async function markMailRead(keys: string[], mailbox: string) {
+  return apiPost<{ marked: number }>('/api/email/read', { keys, mailbox });
+}
+
+export async function getUnreadCount(group: 'human' | 'system') {
+  return apiGet<{ group: string; count: number }>(`/api/email/unread-count?group=${group}`);
+}
+
+export interface AttentionEntry {
+  correspondent: string;
+  subject: string;
+  sent_at: string;
+  hours_waiting: number;
+}
+
+export async function getAttention() {
+  return apiGet<{ count: number; waiting: AttentionEntry[] }>('/api/email/attention');
+}
+
+export interface OrderFeedItem {
+  key: string;
+  mailbox: string;
+  direction: 'sent' | 'received';
+  trigger: string;
+  subject: string;
+  timestamp: string;
+  correspondent: string;
+  status: 'new' | 'processed';
+}
+
+export async function getOrdersFeed(period: '24h' | '7d') {
+  return apiGet<{ period: string; count: number; items: OrderFeedItem[] }>(`/api/email/orders?period=${period}`);
 }
 
 export type EmailRuleAction = 'exclude' | 'attention' | 'keep' | 'delete' | 'forward' | 'archive';

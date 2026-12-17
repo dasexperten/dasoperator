@@ -4,7 +4,7 @@
 // Base:      https://www.clarity.ms/export-data/api/v1
 // Main call: GET /project-live-insights?numOfDays=N   (N max 3!)
 // Auth:      Bearer CLARITY_API_TOKEN (scope Data.Export, effectively
-//            non-expiring — see SECRETS).
+//            non-expiring — see SECRETS/microsoft-clarity.md + web-analytics.md).
 //
 // HARD LIMIT: 10 API calls/project/day. The nightly cron makes EXACTLY ONE
 // call and writes the normalized payload into the same KV key the

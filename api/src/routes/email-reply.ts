@@ -38,6 +38,22 @@ const APEX_SENDERS = new Set([
   'eurasia@dasexperten.com',
   'asean@dasexperten.com',
   'dr.badalyan@dasexperten.com',
+  // functional (v4.1)
+  'marketing@dasexperten.com',
+  'partnerships@dasexperten.com',
+  'hello@dasexperten.com',
+  // agent-head mailboxes — full Founding Ten (Owner 2026-07-14)
+  'lena@dasexperten.com',       // Lena Sergeeva — CoS
+  'lauda@dasexperten.com',      // Lauda Briana — Commerce
+  'alexandra@dasexperten.com',  // Alexandra Obnorskaya — Marketplaces
+  'roberta@dasexperten.com',    // Roberta Di Maria — Content
+  'marika@dasexperten.com',     // Marika Nowicka — Brand
+  'maria@dasexperten.com',      // legacy alias → Marika
+  'valentina@dasexperten.com',  // Valentina Korolyeva — Legal
+  'justina@dasexperten.com',    // Justina Timber — Finance
+  'mina@dasexperten.com',       // Mina Rutunya — Sysadmin
+  'zina@dasexperten.com',       // Zina Pevtsova — Logistics
+  'maya@dasexperten.com',       // Maya Krasochkina — R&D
 ]);
 const ALLOWED_FROM = /@(my\.dasexperten\.com|(send\.)?dasexperten\.ru)$/i;
 const isAllowedFrom = (addr: string): boolean =>

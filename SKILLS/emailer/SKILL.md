@@ -21,7 +21,7 @@ Das Experten universal email delivery gate. Fire immediately when the user asks 
 ## LAZY-LOAD ROUTER
 
 ### references/virtual-staff.md (router) + per-inbox sub-references
-Load router when: "sign as", «пиши от имени», «от кого письмо», persona not pre-named, «кто подписывает». Router resolves inbox → load only the matching sub-reference from `references/virtual-staff/` (eurasia, emea, sales, support, asean, marketing, partnerships, hello). Do NOT preload; do NOT load for plain sends.
+Load router when: "sign as", «пиши от имени», «от кого письмо», persona not pre-named, «кто подписывает». Router resolves inbox → load only the matching sub-reference from `references/virtual-staff/` (eurasia, emea, sales, support, asean, marketing, partnerships, hello, **agents**). Do NOT preload; do NOT load for plain sends.
 
 ### references/inbox-cleanup.md — ⚠️ LEGACY
 Applies ONLY to the personal Gmail `dasexperten@gmail.com` (Gmail MCP). Corporate mail is NOT in Gmail anymore — cleanup patterns there не применимы. Load only for personal-Gmail cleanup requests.
@@ -108,10 +108,22 @@ Auth: `Authorization: Bearer re_…`. На 401/403 — стоп, назвать 
 | `marketing@dasexperten.com` | Блогеры/UGC-коллаборации, ретейл-медиа, платформы/CRM/маркетплейс-менеджеры, бренд-контент | `virtual-staff/marketing.md` |
 | `partnerships@dasexperten.com` | SEO/GEO-аутрич: линкбилдинг, гостевые публикации, PR-питчи, каталоги, affiliate, контент-партнёрства | `virtual-staff/partnerships.md` |
 | `hello@dasexperten.com` | Тёплый фронт бренда: регистрации в каталогах/агрегаторах, переписка с владельцами сайтов, первое касание вне sales-контекста | `virtual-staff/hello.md` |
+| `lena@dasexperten.com` | **Agent** Chief of Staff — routing / briefs | `virtual-staff/agents.md` → Lena Sergeeva |
+| `lauda@dasexperten.com` | **Agent** Head of Commerce — B2B distributors / buyers | `virtual-staff/agents.md` → Lauda Briana |
+| `alexandra@dasexperten.com` | **Agent** Head of Marketplaces | `virtual-staff/agents.md` → Alexandra Obnorskaya |
+| `roberta@dasexperten.com` | **Agent** Head of Content — SEO, guest posts, UGC, PR | `virtual-staff/agents.md` → Roberta Di Maria |
+| `marika@dasexperten.com` | **Agent** Head of Brand — creative / brand collabs | `virtual-staff/agents.md` → Marika Nowicka |
+| `valentina@dasexperten.com` | **Agent** Head of Legal — contracts / compliance (Owner signs) | `virtual-staff/agents.md` → Valentina Korolyeva |
+| `justina@dasexperten.com` | **Agent** Head of Finance — invoices / pricing / feasibility | `virtual-staff/agents.md` → Justina Timber |
+| `mina@dasexperten.com` | **Agent** Sysadmin — repos, CF, tokens | `virtual-staff/agents.md` → Mina Rutunya |
+| `zina@dasexperten.com` | **Agent** Head of Logistics | `virtual-staff/agents.md` → Zina Pevtsova |
+| `maya@dasexperten.com` | **Agent** Head of R&D & Intelligence | `virtual-staff/agents.md` → Maya Krasochkina |
 
 **Системные (my.dasexperten.com, Resend-verified):** `orders@`, `forms@`, `no-reply@`, `notifications@`, `system@` — шлют ТОЛЬКО Workers по триггерам. Руками/skill'ом с них не отправлять.
 
-`marketing@`, `partnerships@`, `hello@` — добавлены 2026-07-13 решением Арама. ⚠️ До завершения инфраструктуры (CF Email Routing маршруты + Resend from-верификация, чеклист в Section 8 changelog) отправка с них ЗАПРЕЩЕНА — при запросе сообщить статус и предложить временный fallback sales@ (только с явного одобрения Арама).
+**Agent mailboxes (full Ten, 2026-07-14):** fixed persona = agent name (no gender-mirror pool). Prefer agent From when the head owns the thread; functional inboxes (`sales@`, `partnerships@`, …) remain valid. Legacy `maria@` → Marika.
+
+`marketing@`, `partnerships@`, `hello@`, agent addresses — CF Email Routing → `dasoperator-api` enabled 2026-07-13; apex Resend outbound verified. Outbound **ALLOWED**.
 
 Любой `from` вне реестра → отказ до отправки, спросить Арама.
 
@@ -142,6 +154,8 @@ recipient regex `^[^\s@]+@[^\s@]+\.[^\s@]+$`; subject non-empty; body non-empty;
 ```
 `from` display name = выбранная персона (virtual-staff) или `Das Experten`.
 
+**Agent signatures (Founding heads):** when From is an agent mailbox (`lauda@` / `roberta@` / `marika@` / `valentina@` / `justina@` / future agent boxes), prefer `body_html` with a **small close-up portrait avatar** (**Duchenne smile**, eyes + mouth) left of the name block — see `references/virtual-staff/agent-avatars.md`. Plain-text body remains the multipart fallback. Same avatar rule wherever name/initials appear in UI.
+
 ### Step 4 — Confirmation block (см. SAFETY GATE). Step 5 — STOP, ждать.
 
 ### Step 6 — Send
@@ -168,7 +182,7 @@ Errors: 422 validation (поле в `message`) — исправить, повт�
 Calling skill даёт параметры Section 1 (можно локальные пути — emailer сам решает base64/R2). НЕ зовёт curl сам, НЕ обходит confirmation gate. Возврат: `resend_id` или ошибка; правки Арама — внутренний цикл emailer.
 
 ## 5. SKILL-SPECIFIC PATTERNS (unchanged intents, новый транспорт)
-invoicer → PDF-вложения, from sales@ или eurasia@ по языку; das-presenter → PPTX (обычно ссылкой, >10 MB), from sales@/emea@/asean@ по региону; legalizer → `legal: true`; sales-hunter → первый контакт, persona по virtual-staff; personizer → reply-цепочка через in_reply_to из R2-архива; logist → документы отгрузки; seo-master → линк-аутрич/PR-питчи, from partnerships@; ugc-master → блогерский бартер, from marketing@ (UGC override: женская персона); регистрации в каталогах/сайтовые запросы → from hello@.
+invoicer → PDF-вложения, prefer **justina@** (or sales@/eurasia@ by language); das-presenter → PPTX, prefer **lauda@** for B2B decks / sales@/emea@/asean@ by region; legalizer → `legal: true`, prefer **valentina@**; sales-hunter → cold B2B prefer **lauda@** (Lauda Briana); personizer → reply via in_reply_to from R2; logist → shipping docs; seo-master → prefer **roberta@** (or partnerships@); ugc-master → prefer **roberta@** / marketing@; brand creative collabs → **marika@**; directory registrations → hello@.
 
 ## 6. INBOUND (справочно)
 Приём всех адресов: MX → CF Email Routing → worker dasoperator-api → R2 `self-learning` Inbox/<address>/received/. Чтение переписки — UI /emailer в Das Operator или чтение R2. Этот skill входящие не обрабатывает — только отправка.
@@ -180,6 +194,8 @@ invoicer → PDF-вложения, from sales@ или eurasia@ по языку; 
 - Ответ не склеился в тред у получателя → заполнены ли In-Reply-To/References из исходного письма (R2-запись, поле messageId).
 
 ## 8. CHANGELOG
-- **v4.1 (2026-07-13)** — SECURITY: живые Resend/R2 credentials вынесены из SKILL.md в SECRETS/ (GitHub push protection их блокировал — подтверждение аудита);  ALLOWED_FROM +3: marketing@ (восстановлен), partnerships@ (SEO/GEO-аутрич), hello@ (тёплый фронт). Новые sub-references: partnerships.md, hello.md; marketing.md реактивирован на собственный ящик. Инфра-чеклист до первой отправки: (1) CF Email Routing — маршруты приёма 3 адресов → dasoperator-api; (2) Resend — from-адреса на верифицированном апексе (домен уже verified, отдельная верификация адресов не нужна — проверить sending готовность); (3) снять ⚠️-блок в Section 2.2. До снятия блока отправка запрещена.
+- **v4.3 (2026-07-14)** — ALLOWED_FROM full Founding Ten: +`lena@` `alexandra@` `mina@` `zina@` `maya@` (all ten agent mailboxes). CF Email Routing → dasoperator-api for each.
+- **v4.2 (2026-07-13)** — ALLOWED_FROM +5 agent mailboxes: `lauda@` `roberta@` `marika@` `valentina@` `justina@` (Founding Ten heads). Sub-ref `virtual-staff/agents.md` + `agent-avatars.md`.
+- **v4.1 (2026-07-13)** — SECURITY: живые Resend/R2 credentials вынесены из SKILL.md в SECRETS/; ALLOWED_FROM +3: marketing@, partnerships@, hello@. Sub-references: partnerships.md, hello.md; marketing.md reactivated.
 - **v4.0 (2026-07-11)** — Cloudflare + Resend only. Apps Script/GCP/OAuth/emailer-bridge удалены. ALLOWED_FROM → 6 адресов апекса .com + системные my. Черновики = показ в чате. Reply через In-Reply-To. Virtual staff: +asean, dr.badalyan (только Арам), marketing@ декомиссован.
 - v3.2 (2026-05-11) — архивная версия (Apps Script), см. git-историю.

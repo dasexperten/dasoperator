@@ -21,14 +21,25 @@ import {
   ChevronDown, Users, Building2, Menu,
 } from 'lucide-react';
 import {
-  getMailboxes,
-  getMailboxMessages,
   getMailboxMessage,
   getAttention,
   markMailRead,
+  markMailUnread,
   sendReply,
+  getEmailFeed,
+  setMailFlags,
+  saveMailDraft,
+  deleteMailDraft,
 } from '@/lib/api';
 import { correspondent, displayName, emailAddr } from './shared';
+import {
+  threadKey as gmailThreadKey,
+  withRe,
+  withFwd,
+  readFeedCache,
+  writeFeedCache,
+  isTypingTarget,
+} from './gmail-process';
 import {
   AGENT_MAILBOXES,
   DEPARTMENT_MAILBOXES,
@@ -209,14 +220,19 @@ interface MailItem {
   initial: string;
   color: string;
   subject: string;
-  preview: string;       // mailbox the letter lives in (no body in the index)
+  preview: string;
   time: string;
   unread: boolean;
   starred: boolean;
   tag: string;
   tagStyle: { bg: string; fg: string; dot: string };
   priority: 'high' | 'normal';
-  folder: FolderId;      // resolved folder after local curation
+  folder: FolderId;
+  messageId?: string;
+  threadId?: string;
+  threadKey: string;
+  threadCount: number;
+  toRaw?: string | string[];
 }
 
 // ---- localStorage curation sets -------------------------------------------
@@ -250,58 +266,86 @@ function tagFor(mailbox: string, origin: 'human' | 'auto'): { tag: string; style
 // =============================================================================
 // Data hook — one merged, curated mail model shared by both layouts.
 // =============================================================================
+type RawEntry = {
+  key: string; mailbox: string; direction: 'sent' | 'received'; timestamp: string;
+  subject: string; from?: string; to?: string | string[]; origin?: 'human' | 'auto'; trigger?: string;
+  messageId?: string; threadId?: string;
+};
+
+function applyFeedFlags(
+  flags: Array<{ message_key: string; mailbox?: string; starred: number; archived: number; trashed: number }>,
+  read: string[],
+  local: { read: Set<string>; star: Set<string>; arch: Set<string>; del: Set<string> },
+  mailboxOf: Map<string, string>,
+) {
+  const readSet = new Set(local.read);
+  const starSet = new Set(local.star);
+  const archSet = new Set(local.arch);
+  const delSet = new Set(local.del);
+  for (const k of read) {
+    const mb = mailboxOf.get(k);
+    if (mb) readSet.add(`${mb}:${k}`);
+    else readSet.add(k);
+  }
+  for (const f of flags) {
+    const mb = f.mailbox || mailboxOf.get(f.message_key) || '';
+    const id = `${mb}:${f.message_key}`;
+    if (f.starred) starSet.add(id); else starSet.delete(id);
+    if (f.archived) archSet.add(id); else archSet.delete(id);
+    if (f.trashed) delSet.add(id); else delSet.delete(id);
+  }
+  return { readSet, starSet, archSet, delSet };
+}
+
 function useMailData() {
-  const [raw, setRaw] = useState<Array<{
-    key: string; mailbox: string; direction: 'sent' | 'received'; timestamp: string;
-    subject: string; from?: string; to?: string | string[]; origin?: 'human' | 'auto'; trigger?: string;
-  }>>([]);
-  const [loading, setLoading] = useState(true);
+  const cached = typeof window !== 'undefined' ? readFeedCache<{ entries: RawEntry[] }>() : null;
+  const [raw, setRaw] = useState<RawEntry[]>(cached?.entries || []);
+  const [loading, setLoading] = useState(!cached?.entries?.length);
   const [error, setError] = useState<string | null>(null);
   const [attentionAddrs, setAttentionAddrs] = useState<Set<string>>(new Set());
-  const [readSet, setReadSet] = useState<Set<string>>(new Set());
-  const [starSet, setStarSet] = useState<Set<string>>(new Set());
-  const [archSet, setArchSet] = useState<Set<string>>(new Set());
-  const [delSet, setDelSet] = useState<Set<string>>(new Set());
+  const [readSet, setReadSet] = useState<Set<string>>(() => loadSet(LS.read));
+  const [starSet, setStarSet] = useState<Set<string>>(() => loadSet(LS.star));
+  const [archSet, setArchSet] = useState<Set<string>>(() => loadSet(LS.arch));
+  const [delSet, setDelSet] = useState<Set<string>>(() => loadSet(LS.del));
+  const [drafts, setDrafts] = useState<Array<{
+    id: string; mailbox: string; to_addr: string; cc_addr: string; subject: string; body: string;
+    in_reply_to: string | null; updated_at: number;
+  }>>([]);
 
-  useEffect(() => {
-    setReadSet(loadSet(LS.read));
-    setStarSet(loadSet(LS.star));
-    setArchSet(loadSet(LS.arch));
-    setDelSet(loadSet(LS.del));
-  }, []);
-
-  const load = useCallback(async () => {
-    setLoading(true);
+  const load = useCallback(async (opts?: { silent?: boolean; fresh?: boolean }) => {
+    if (!opts?.silent && raw.length === 0) setLoading(true);
     setError(null);
     try {
-      const mb = await getMailboxes();
-      if (!mb.success || !mb.result) {
-        setError(mb.errors?.[0]?.message || 'Не удалось загрузить почту');
-        setRaw([]);
+      const feed = await getEmailFeed(!!opts?.fresh);
+      if (!feed.success || !feed.result) {
+        if (raw.length === 0) setError(feed.errors?.[0]?.message || 'Не удалось загрузить почту');
         return;
       }
-      // Skip Owner personal if any legacy R2 index still exists.
-      const addresses = mb.result.mailboxes
-        .map((m) => m.address)
-        .filter((a) => a.toLowerCase() !== OWNER_PERSONAL);
-      const lists = await Promise.all(
-        addresses.map(async (address) => {
-          try {
-            const r = await getMailboxMessages(address);
-            return r.success && r.result ? r.result.entries.map((e) => ({ ...e, mailbox: address })) : [];
-          } catch {
-            return [];
-          }
-        })
+      const entries = (feed.result.entries || []).filter((e) => e.mailbox.toLowerCase() !== OWNER_PERSONAL);
+      setRaw(entries);
+      writeFeedCache({ entries });
+      const mailboxOf = new Map(entries.map((e) => [e.key, e.mailbox]));
+      const next = applyFeedFlags(
+        feed.result.flags || [],
+        feed.result.read || [],
+        { read: loadSet(LS.read), star: loadSet(LS.star), arch: loadSet(LS.arch), del: loadSet(LS.del) },
+        mailboxOf,
       );
-      setRaw(lists.flat().sort((a, b) => (b.timestamp || '').localeCompare(a.timestamp || '')));
+      setReadSet(next.readSet);
+      setStarSet(next.starSet);
+      setArchSet(next.archSet);
+      setDelSet(next.delSet);
+      saveSet(LS.read, next.readSet);
+      saveSet(LS.star, next.starSet);
+      saveSet(LS.arch, next.archSet);
+      saveSet(LS.del, next.delSet);
+      setDrafts(feed.result.drafts || []);
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Ошибка загрузки');
-      setRaw([]);
+      if (raw.length === 0) setError(e instanceof Error ? e.message : 'Ошибка загрузки');
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [raw.length]);
 
   useEffect(() => {
     load();
@@ -322,7 +366,12 @@ function useMailData() {
         const name = displayName(who);
         const origin: 'human' | 'auto' = e.origin ?? (e.mailbox.includes('@my.') || e.mailbox.includes('@notify.') ? 'auto' : 'human');
         const { tag, style } = tagFor(e.mailbox, origin);
-        const folder: FolderId = archSet.has(id) ? 'archive' : e.direction === 'sent' ? 'sent' : 'inbox';
+        const folder: FolderId = delSet.has(id)
+          ? 'inbox'
+          : archSet.has(id)
+            ? 'archive'
+            : e.direction === 'sent' ? 'sent' : 'inbox';
+        const subject = e.subject || '(без темы)';
         return {
           id,
           key: e.key,
@@ -333,19 +382,36 @@ function useMailData() {
           org: bare,
           initial: initialsOf(name),
           color: AVA_COLORS[hashIdx(bare, AVA_COLORS.length)]!,
-          subject: e.subject || '(без темы)',
-          preview: e.mailbox,
+          subject,
+          preview: `${e.direction === 'received' ? name : 'Вы'} · ${subject}`,
           time: fmtTime(e.timestamp),
-          unread: e.direction === 'received' && !readSet.has(id),
+          unread: e.direction === 'received' && !readSet.has(id) && !readSet.has(e.key),
           starred: starSet.has(id),
           tag,
           tagStyle: style,
           priority: (e.direction === 'received' && attentionAddrs.has(bare) ? 'high' : 'normal') as 'high' | 'normal',
           folder,
+          messageId: e.messageId,
+          threadId: e.threadId,
+          threadKey: gmailThreadKey(e),
+          threadCount: 1,
+          toRaw: e.to,
         };
       })
       .filter(Boolean) as MailItem[];
   }, [raw, readSet, starSet, archSet, delSet, attentionAddrs]);
+
+  const pushFlag = useCallback((id: string, star: Set<string>, arch: Set<string>, del: Set<string>) => {
+    const cut = id.indexOf(':');
+    if (cut < 0) return;
+    setMailFlags([{
+      message_key: id.slice(cut + 1),
+      mailbox: id.slice(0, cut),
+      starred: star.has(id),
+      archived: arch.has(id),
+      trashed: del.has(id),
+    }]).catch(() => { /* best-effort — local copy already updated */ });
+  }, []);
 
   const markRead = useCallback((it: MailItem) => {
     setReadSet((prev) => {
@@ -358,50 +424,66 @@ function useMailData() {
     if (it.direction === 'received') markMailRead([it.key], it.mailbox).catch(() => { /* best-effort */ });
   }, []);
 
+  const markUnread = useCallback((it: MailItem) => {
+    setReadSet((prev) => {
+      const next = new Set(prev);
+      next.delete(it.id);
+      next.delete(it.key);
+      saveSet(LS.read, next);
+      return next;
+    });
+    markMailUnread([it.key]).catch(() => { /* best-effort */ });
+  }, []);
+
   const toggleStar = useCallback((id: string) => {
     setStarSet((prev) => {
       const next = new Set(prev);
       if (next.has(id)) next.delete(id); else next.add(id);
       saveSet(LS.star, next);
+      pushFlag(id, next, archSet, delSet);
       return next;
     });
-  }, []);
+  }, [archSet, delSet, pushFlag]);
 
   const archive = useCallback((id: string) => {
     setArchSet((prev) => {
       const next = new Set(prev);
       next.add(id);
       saveSet(LS.arch, next);
+      pushFlag(id, starSet, next, delSet);
       return next;
     });
-  }, []);
+  }, [starSet, delSet, pushFlag]);
 
   const unarchive = useCallback((id: string) => {
     setArchSet((prev) => {
       const next = new Set(prev);
       next.delete(id);
       saveSet(LS.arch, next);
+      pushFlag(id, starSet, next, delSet);
       return next;
     });
-  }, []);
+  }, [starSet, delSet, pushFlag]);
 
   const remove = useCallback((id: string) => {
     setDelSet((prev) => {
       const next = new Set(prev);
       next.add(id);
       saveSet(LS.del, next);
+      pushFlag(id, starSet, archSet, next);
       return next;
     });
-  }, []);
+  }, [starSet, archSet, pushFlag]);
 
   const restore = useCallback((id: string) => {
     setDelSet((prev) => {
       const next = new Set(prev);
       next.delete(id);
       saveSet(LS.del, next);
+      pushFlag(id, starSet, archSet, next);
       return next;
     });
-  }, []);
+  }, [starSet, archSet, pushFlag]);
 
   // Bulk operations for the selection checkboxes ("клетка") — one state pass
   // per set, one read-sync call per mailbox.
@@ -460,8 +542,8 @@ function useMailData() {
   }, []);
 
   return {
-    items, loading, error, reload: load, markRead, toggleStar, archive, unarchive, remove, restore,
-    bulkRead, bulkArchive, bulkUnarchive, bulkRemove, bulkRestore,
+    items, loading, error, reload: load, markRead, markUnread, toggleStar, archive, unarchive, remove, restore,
+    bulkRead, bulkArchive, bulkUnarchive, bulkRemove, bulkRestore, drafts,
   };
 }
 
@@ -574,6 +656,26 @@ function folderCounts(items: MailItem[]) {
   return { inboxUnread };
 }
 
+/** Gmail conversation list: one row per thread, newest on top. */
+function collapseThreads(list: MailItem[]): MailItem[] {
+  const by = new Map<string, MailItem[]>();
+  for (const it of list) {
+    const k = it.threadKey || it.id;
+    const arr = by.get(k);
+    if (arr) arr.push(it);
+    else by.set(k, [it]);
+  }
+  const out: MailItem[] = [];
+  Array.from(by.values()).forEach((group: MailItem[]) => {
+    group.sort((a: MailItem, b: MailItem) => (b.timestamp || '').localeCompare(a.timestamp || ''));
+    const head = group[0]!;
+    const unread = group.some((g: MailItem) => g.unread);
+    out.push({ ...head, threadCount: group.length, unread });
+  });
+  out.sort((a, b) => (b.timestamp || '').localeCompare(a.timestamp || ''));
+  return out;
+}
+
 // =============================================================================
 // Shared compose modal (Написать письмо / FAB) — dcard styling from mockups.
 // =============================================================================
@@ -582,24 +684,57 @@ function ComposeModal({
   onClose,
   onSent,
 }: {
-  initial?: { to?: string; subject?: string; text?: string };
+  initial?: { to?: string; cc?: string; subject?: string; text?: string; inReplyTo?: string; draftId?: string; from?: string };
   onClose: () => void;
   onSent: (msg: string) => void;
 }) {
-  const [from, setFrom] = useState(APEX_SENDERS[0]!);
+  const [from, setFrom] = useState(initial?.from || APEX_SENDERS[0]!);
   const [to, setTo] = useState(initial?.to || '');
+  const [cc, setCc] = useState(initial?.cc || '');
   const [subject, setSubject] = useState(initial?.subject || '');
   const [text, setText] = useState(initial?.text || '');
   const [sending, setSending] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const [draftId, setDraftId] = useState(initial?.draftId || '');
+  const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    if (saveTimer.current) clearTimeout(saveTimer.current);
+    if (!to && !subject && !text) return;
+    saveTimer.current = setTimeout(() => {
+      saveMailDraft({
+        id: draftId || undefined,
+        mailbox: from,
+        to,
+        cc,
+        subject,
+        body: text,
+        in_reply_to: initial?.inReplyTo,
+      }).then((r) => {
+        if (r.success && r.result?.id) setDraftId(r.result.id);
+      }).catch(() => { /* draft is best-effort */ });
+    }, 800);
+    return () => { if (saveTimer.current) clearTimeout(saveTimer.current); };
+  }, [from, to, cc, subject, text, draftId, initial?.inReplyTo]);
 
   async function submit() {
     if (!to || !subject || !text) { setErr('Заполните кому, тему и текст.'); return; }
     setSending(true);
     setErr(null);
     try {
-      const r = await sendReply({ to, subject, text, from });
-      if (r.success) { onSent('Письмо отправлено'); onClose(); }
+      const r = await sendReply({
+        to,
+        subject,
+        text,
+        from,
+        ...(cc.trim() ? { cc: cc.split(/[,;]/).map((s) => s.trim()).filter(Boolean) } : {}),
+        ...(initial?.inReplyTo ? { in_reply_to: initial.inReplyTo } : {}),
+      });
+      if (r.success) {
+        if (draftId) deleteMailDraft(draftId).catch(() => { /* ignore */ });
+        onSent('Письмо отправлено');
+        onClose();
+      }
       else setErr(r.error || 'Не удалось отправить');
     } catch (e) {
       setErr(e instanceof Error ? e.message : 'Не удалось отправить');
@@ -622,6 +757,9 @@ function ComposeModal({
         </label>
         <label className="cmodal-label">Кому
           <input value={to} onChange={(e) => setTo(e.target.value)} placeholder="partner@company.com" />
+        </label>
+        <label className="cmodal-label">Копия
+          <input value={cc} onChange={(e) => setCc(e.target.value)} placeholder="cc@company.com" />
         </label>
         <label className="cmodal-label">Тема
           <input value={subject} onChange={(e) => setSubject(e.target.value)} placeholder="Тема письма" />
@@ -649,7 +787,7 @@ function DesktopMail({ data, toast }: { data: ReturnType<typeof useMailData>; to
   const [activeFolder, setActiveFolder] = useState<FolderId>('inbox');
   const [query, setQuery] = useState('');
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [compose, setCompose] = useState<{ to?: string; subject?: string; text?: string } | null>(null);
+  const [compose, setCompose] = useState<{ to?: string; cc?: string; subject?: string; text?: string; inReplyTo?: string; draftId?: string; from?: string } | null>(null);
   const [replyText, setReplyText] = useState('');
   const [replySending, setReplySending] = useState(false);
   const replyRef = useRef<HTMLInputElement>(null);
@@ -659,16 +797,40 @@ function DesktopMail({ data, toast }: { data: ReturnType<typeof useMailData>; to
   const { listWidth, onSplitterDown } = useListPaneResize();
 
   const visible = useMemo(() => {
+    if (activeFolder === 'drafts') {
+      return (data.drafts || []).map((d) => ({
+        id: `draft:${d.id}`,
+        key: d.id,
+        mailbox: d.mailbox,
+        direction: 'sent' as const,
+        timestamp: new Date((d.updated_at || 0) * 1000).toISOString(),
+        from: 'Черновик',
+        org: d.to_addr || '',
+        initial: 'Ч',
+        color: '#6E6558',
+        subject: d.subject || '(без темы)',
+        preview: (d.body || d.to_addr || '').slice(0, 80),
+        time: fmtTime(new Date((d.updated_at || 0) * 1000).toISOString()),
+        unread: false,
+        starred: false,
+        tag: 'Черновик',
+        tagStyle: TAG_SYSTEM,
+        priority: 'normal' as const,
+        folder: 'drafts' as const,
+        threadKey: `draft:${d.id}`,
+        threadCount: 1,
+      }));
+    }
     let list = items.filter((e) => (activeFolder === 'starred' ? e.starred && e.folder !== 'archive' : e.folder === activeFolder));
     list = list.filter((e) => matchesScope(e, scope));
     if (query.trim()) {
       const q = query.toLowerCase();
       list = list.filter(
-        (e) => e.subject.toLowerCase().includes(q) || e.from.toLowerCase().includes(q) || e.org.toLowerCase().includes(q)
+        (e) => e.subject.toLowerCase().includes(q) || e.from.toLowerCase().includes(q) || e.org.toLowerCase().includes(q) || (e.preview || '').toLowerCase().includes(q)
       );
     }
-    return list;
-  }, [items, activeFolder, query, scope]);
+    return collapseThreads(list);
+  }, [items, activeFolder, query, scope, data.drafts]);
 
   const selected = items.find((e) => e.id === selectedId) || null;
   const { body, loading: bodyLoading } = useMailBody(selected);
@@ -701,10 +863,63 @@ function DesktopMail({ data, toast }: { data: ReturnType<typeof useMailData>; to
   const urgentNote = items.filter((e) => e.folder === 'inbox' && e.priority === 'high').slice(0, 2);
 
   const openEmail = (it: MailItem) => {
+    if (it.id.startsWith('draft:')) {
+      const d = data.drafts.find((x) => x.id === it.key);
+      if (d) {
+        setCompose({
+          draftId: d.id,
+          from: d.mailbox,
+          to: d.to_addr,
+          cc: d.cc_addr,
+          subject: d.subject,
+          text: d.body,
+          inReplyTo: d.in_reply_to || undefined,
+        });
+      }
+      return;
+    }
     setSelectedId(it.id);
     setReplyText('');
     markRead(it);
   };
+
+  useEffect(() => {
+    function onKey(ev: KeyboardEvent) {
+      if (isTypingTarget(ev.target) || ev.metaKey || ev.ctrlKey || ev.altKey) return;
+      if (ev.key === 'c') { ev.preventDefault(); setCompose({}); }
+      else if (ev.key === '/') {
+        ev.preventDefault();
+        document.querySelector<HTMLInputElement>('[data-mail-search]')?.focus();
+      } else if (ev.key === 'e' && selectedId) {
+        ev.preventDefault();
+        archive(selectedId);
+        toast('Перемещено в архив', () => unarchive(selectedId));
+        setSelectedId(null);
+      } else if (ev.key === '#' && selectedId) {
+        ev.preventDefault();
+        remove(selectedId);
+        toast('Письмо удалено', () => restore(selectedId));
+        setSelectedId(null);
+      } else if (ev.key === 's' && selectedId) {
+        ev.preventDefault();
+        toggleStar(selectedId);
+      } else if (ev.key === 'r' && selected) {
+        ev.preventDefault();
+        replyRef.current?.focus();
+      } else if (ev.key === 'u' && selected) {
+        ev.preventDefault();
+        data.markUnread(selected);
+        setSelectedId(null);
+      } else if (ev.key === 'j' || ev.key === 'k') {
+        ev.preventDefault();
+        const idx = visible.findIndex((x) => x.id === selectedId);
+        const next = ev.key === 'j' ? visible[idx + 1] : visible[Math.max(0, idx - 1)];
+        if (next) openEmail(next);
+      }
+    }
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  });
 
   async function submitReply() {
     if (!selected || !replyText.trim() || replySending) return;
@@ -712,11 +927,12 @@ function DesktopMail({ data, toast }: { data: ReturnType<typeof useMailData>; to
     try {
       const r = await sendReply({
         to: selected.org,
-        subject: selected.subject.toLowerCase().startsWith('re:') ? selected.subject : `Re: ${selected.subject}`,
+        subject: withRe(selected.subject),
         text: replyText,
         from: replyFromFor(selected),
+        ...(selected.messageId ? { in_reply_to: selected.messageId } : {}),
       });
-      if (r.success) { setReplyText(''); toast('Ответ отправлен'); }
+      if (r.success) { setReplyText(''); toast('Ответ отправлен'); data.reload({ silent: true, fresh: true }); }
       else toast(r.error || 'Не удалось отправить');
     } catch {
       toast('Не удалось отправить');
@@ -842,7 +1058,7 @@ function DesktopMail({ data, toast }: { data: ReturnType<typeof useMailData>; to
           <div className="search-wrap">
             <div className="search">
               <Search size={14} color="#93A1AE" />
-              <input placeholder="Поиск по письмам..." value={query} onChange={(e) => setQuery(e.target.value)} />
+              <input data-mail-search="1" placeholder="Поиск по письмам..." value={query} onChange={(e) => setQuery(e.target.value)} />
             </div>
           </div>
 
@@ -884,6 +1100,9 @@ function DesktopMail({ data, toast }: { data: ReturnType<typeof useMailData>; to
                       <span className="pill-dot" style={{ background: e.tagStyle.dot }} />
                       {e.tag}
                     </span>
+                    {e.threadCount > 1 && (
+                      <span className="pill" style={{ background: '#F1F3F5', color: '#5B6B7A' }}>{e.threadCount}</span>
+                    )}
                     {e.priority === 'high' && <span className="prio">СРОЧНО</span>}
                     <button className={`starb ${e.starred ? 'on' : ''}`} onClick={(ev) => { ev.stopPropagation(); toggleStar(e.id); }} aria-label="Пометить важным">
                       <Star size={14} fill={e.starred ? '#FFB020' : 'none'} />
@@ -929,8 +1148,28 @@ function DesktopMail({ data, toast }: { data: ReturnType<typeof useMailData>; to
                     <button className="ibtn" onClick={() => replyRef.current?.focus()} aria-label="Ответить"><Reply size={15} /></button>
                     <button
                       className="ibtn"
+                      aria-label="Ответить всем"
+                      title="Ответить всем"
+                      onClick={() => {
+                        const others = (Array.isArray(selected.toRaw) ? selected.toRaw : selected.toRaw ? [selected.toRaw] : [])
+                          .map((x) => emailAddr(x))
+                          .filter((x) => x && x !== selected.org && !x.endsWith('@dasexperten.com'));
+                        setCompose({
+                          to: selected.org,
+                          cc: others.join(', '),
+                          subject: withRe(selected.subject),
+                          inReplyTo: selected.messageId,
+                          from: replyFromFor(selected),
+                        });
+                      }}
+                    ><Users size={15} /></button>
+                    <button
+                      className="ibtn"
                       aria-label="Переслать"
-                      onClick={() => setCompose({ subject: `Fwd: ${selected.subject}`, text: body?.text ? `\n\n--- Пересланное письмо ---\n${body.text}` : '' })}
+                      onClick={() => setCompose({
+                        subject: withFwd(selected.subject),
+                        text: body?.text ? `\n\n--- Пересланное письмо ---\n${body.text}` : '',
+                      })}
                     ><Forward size={15} /></button>
                     <button
                       className="ibtn"
@@ -1151,16 +1390,40 @@ function MobileMail({ data, toast }: { data: ReturnType<typeof useMailData>; toa
   }, [drawerOpen]);
 
   const visible = useMemo(() => {
+    if (activeFolder === 'drafts') {
+      return (data.drafts || []).map((d) => ({
+        id: `draft:${d.id}`,
+        key: d.id,
+        mailbox: d.mailbox,
+        direction: 'sent' as const,
+        timestamp: new Date((d.updated_at || 0) * 1000).toISOString(),
+        from: 'Черновик',
+        org: d.to_addr || '',
+        initial: 'Ч',
+        color: '#6E6558',
+        subject: d.subject || '(без темы)',
+        preview: (d.body || d.to_addr || '').slice(0, 80),
+        time: fmtTime(new Date((d.updated_at || 0) * 1000).toISOString()),
+        unread: false,
+        starred: false,
+        tag: 'Черновик',
+        tagStyle: TAG_SYSTEM,
+        priority: 'normal' as const,
+        folder: 'drafts' as const,
+        threadKey: `draft:${d.id}`,
+        threadCount: 1,
+      }));
+    }
     let list = items.filter((e) => (activeFolder === 'starred' ? e.starred && e.folder !== 'archive' : e.folder === activeFolder));
     list = list.filter((e) => matchesScope(e, scope));
     if (query.trim()) {
       const q = query.toLowerCase();
       list = list.filter(
-        (e) => e.subject.toLowerCase().includes(q) || e.from.toLowerCase().includes(q) || e.org.toLowerCase().includes(q)
+        (e) => e.subject.toLowerCase().includes(q) || e.from.toLowerCase().includes(q) || e.org.toLowerCase().includes(q) || (e.preview || '').toLowerCase().includes(q)
       );
     }
-    return list;
-  }, [items, activeFolder, query, scope]);
+    return collapseThreads(list);
+  }, [items, activeFolder, query, scope, data.drafts]);
 
   const { inboxUnread } = folderCounts(items);
   const urgentCount = items.filter((e) => e.folder === 'inbox' && e.priority === 'high').length;
@@ -1205,9 +1468,10 @@ function MobileMail({ data, toast }: { data: ReturnType<typeof useMailData>; toa
     try {
       const r = await sendReply({
         to: opened.org,
-        subject: opened.subject.toLowerCase().startsWith('re:') ? opened.subject : `Re: ${opened.subject}`,
+        subject: withRe(opened.subject),
         text: replyText,
         from: replyFromFor(opened),
+        ...(opened.messageId ? { in_reply_to: opened.messageId } : {}),
       });
       if (r.success) { setReplyText(''); toast('Ответ отправлен'); }
       else toast(r.error || 'Не удалось отправить');
@@ -1237,7 +1501,7 @@ function MobileMail({ data, toast }: { data: ReturnType<typeof useMailData>; toa
           <>
             <div className="searchbar">
               <Search size={16} color="#93A1AE" />
-              <input autoFocus placeholder="Поиск по письмам..." value={query} onChange={(e) => setQuery(e.target.value)} />
+              <input data-mail-search="1" autoFocus placeholder="Поиск по письмам..." value={query} onChange={(e) => setQuery(e.target.value)} />
             </div>
             <button className="abtn" onClick={() => { setSearchOpen(false); setQuery(''); }} aria-label="Закрыть поиск"><X size={20} /></button>
           </>
@@ -1486,22 +1750,19 @@ function MobileMail({ data, toast }: { data: ReturnType<typeof useMailData>; toa
 // =============================================================================
 export default function MailApp() {
   const data = useMailData();
-  const [isMobile, setIsMobile] = useState(false);
-  const [ready, setReady] = useState(false);
+  const [isMobile, setIsMobile] = useState(() => {
+    if (typeof window === 'undefined') return false;
+    const path = window.location.pathname;
+    const standalone = path === '/mail' || path.startsWith('/mail/') || path === '/emailer' || path.startsWith('/emailer/');
+    return standalone ? window.matchMedia('(max-width: 960px)').matches : window.matchMedia('(max-width: 960px)').matches;
+  });
   const [snackbar, setSnackbar] = useState<{ text: string; undo?: () => void } | null>(null);
   const snackTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
-    // Narrow screen (incl. tablets) + standalone /mail Android app → phone UI with burger drawer.
-    // 960px so half-laptop / split view gets agents side-box via burger, not missing chrome.
     const mq = window.matchMedia('(max-width: 960px)');
-    const apply = () => {
-      const standaloneMail =
-        window.location.pathname === '/mail' || window.location.pathname.startsWith('/mail/');
-      setIsMobile(standaloneMail || mq.matches);
-    };
+    const apply = () => setIsMobile(mq.matches);
     apply();
-    setReady(true);
     mq.addEventListener('change', apply);
     return () => mq.removeEventListener('change', apply);
   }, []);
@@ -1514,7 +1775,7 @@ export default function MailApp() {
 
   return (
     <div className="dxmail">
-      {ready && (isMobile ? <MobileMail data={data} toast={toast} /> : <DesktopMail data={data} toast={toast} />)}
+      {isMobile ? <MobileMail data={data} toast={toast} /> : <DesktopMail data={data} toast={toast} />}
 
       {snackbar && (
         <div className="snackbar">

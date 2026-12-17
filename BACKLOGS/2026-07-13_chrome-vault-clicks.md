@@ -219,8 +219,8 @@ Clarity: **% of sessions with ≥1 dead click** (not % of all clicks). Contour o
 | A1 | Сбросить конфликтный индекс, **не трогая** наши файлы | `git checkout origin/main -- .` + re-apply 7 files | ✅ 2026-07-13 UU=0 |
 | A2 | Закоммитить **только** intentional package | 7 files + B1 lang padding | ✅ **`018fb48`** on main |
 | A3 | **Не** включать `reviews.js` и чужие staged diffs | only 7 files in commit | ✅ |
-| A4 | Deploy Pages **direct-upload** (NOT git auto) | `wrangler pages deploy site/com --project-name=dasexperten-com` | ❌ **BLOCKED** — all vault CF tokens return auth 10000 / 9109 (need rotate **CF Cloud Master**) |
-| A5 | Smoke live | after A4 | ⏳ pending deploy |
+| A4 | Deploy Pages **direct-upload** | `wrangler pages deploy site/com --project-name=dasexperten-com` | ✅ **2026-07-13** — new CF Cloud Master live; deploy OK; vault CoWork + mirrors updated |
+| A5 | Smoke live | www.dasexperten.com | ✅ sci-card/trust links, app.js?v=14, styles v32, loyalty-widget idle, 24× sku-go full cards |
 
 **Smoke checklist (A5)**
 

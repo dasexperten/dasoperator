@@ -1,6 +1,6 @@
 # VIRTUAL STAFF — router
 
-Identity layer for outbound email. Das Experten operates **9 active inboxes** on the `dasexperten.com` apex domain (v4.1, 2026-07-13; `.de`-Workspace decommissioned 2026-07-11). Every outbound email is signed by a virtual staff member whose name, language, and role match the inbox and the recipient.
+Identity layer for outbound email. Das Experten operates **functional inboxes + 5 agent-head mailboxes** on the `dasexperten.com` apex domain (v4.2, 2026-07-13; `.de`-Workspace decommissioned 2026-07-11). Outbound is signed either by a pool virtual-staff persona (functional inboxes) or by a **fixed Founding agent name** (agent mailboxes — see `virtual-staff/agents.md`).
 
 This file is the **router**. It contains hard rules, inbox map, selection logic, and gate protocol. **Persona rosters and signature blocks live in per-inbox sub-references** — load them on demand.
 
@@ -19,9 +19,20 @@ This file is the **router**. It contains hard rules, inbox map, selection logic,
 | `marketing@dasexperten.com` | `virtual-staff/marketing.md` | Bloggers/UGC collaborations, retail media, platform/CRM/marketplace managers, brand content | RU, EN, DE |
 | `partnerships@dasexperten.com` | `virtual-staff/partnerships.md` | SEO/GEO outreach: link building, guest posts, PR pitches, directories, affiliate, content partnerships | RU, EN |
 | `hello@dasexperten.com` | `virtual-staff/hello.md` | Warm brand front: directory/aggregator registrations, website-owner correspondence, first touch outside sales context | RU, EN |
+| `lena@dasexperten.com` | `virtual-staff/agents.md` | **Agent** Lena Sergeeva — Chief of Staff | EN, RU |
+| `lauda@dasexperten.com` | `virtual-staff/agents.md` | **Agent** Lauda Briana — Head of Commerce | EN |
+| `alexandra@dasexperten.com` | `virtual-staff/agents.md` | **Agent** Alexandra Obnorskaya — Marketplaces | EN, RU |
+| `roberta@dasexperten.com` | `virtual-staff/agents.md` | **Agent** Roberta Di Maria — Head of Content | EN |
+| `marika@dasexperten.com` | `virtual-staff/agents.md` | **Agent** Marika Nowicka — Head of Brand | EN |
+| `valentina@dasexperten.com` | `virtual-staff/agents.md` | **Agent** Valentina Korolyeva — Head of Legal | EN, RU |
+| `justina@dasexperten.com` | `virtual-staff/agents.md` | **Agent** Justina Timber — Head of Finance | EN |
+| `mina@dasexperten.com` | `virtual-staff/agents.md` | **Agent** Mina Rutunya — Sysadmin | EN |
+| `zina@dasexperten.com` | `virtual-staff/agents.md` | **Agent** Zina Pevtsova — Logistics | EN, RU |
+| `maya@dasexperten.com` | `virtual-staff/agents.md` | **Agent** Maya Krasochkina — R&D | EN, RU |
 
-`marketing@`, `partnerships@`, `hello@` — added 2026-07-13 by Aram's decision. ⚠️ Until the infrastructure checklist in SKILL.md Section 8 (v4.1) is complete, outbound from these three is BLOCKED — persona resolution works, sending does not.
+`marketing@`, `partnerships@`, `hello@`, agent mailboxes — CF routing live 2026-07-13; outbound allowed.
 `export@` — decommissioned with `.de`, do not use.
+Agent mailboxes: **fixed persona** (no gender mirror). See `agents.md`.
 
 ---
 
@@ -66,10 +77,19 @@ This router stays thin by default. Sub-references load only when needed.
 - Calling skill explicitly names a hello@ persona (Алиса, Lily, Антон)
 - Calling skill passes `inbox: hello` parameter
 
+**Load `virtual-staff/agents.md` when ANY of these match:**
+- From / inbox is any Founding Ten agent mailbox (`lena@` … `maya@`)
+- Calling skill explicitly names an agent (Lauda, Roberta, Maria, Valentina, Justina)
+- Calling skill passes `inbox: lauda|roberta|maria|valentina|justina`
+- Default for `sales-hunter` cold B2B → **lauda@** (Lauda Briana)
+- Default for `seo-master` / content PR → **roberta@**
+- Default for `legalizer` outbound → **valentina@**
+- Default for `invoicer` → **justina@**
+- Brand / design partner correspondence → **marika@**
+
 **Load `virtual-staff/sales.md` when ANY of these match:**
-- Communication target is a B2B distributor / wholesale buyer / contract negotiation
-- Calling skill is `sales-hunter` (always sales@ for cold B2B)
-- Calling skill explicitly names a sales@ persona (Алексей, Анна Виноградова, James, Emma)
+- Communication target is a B2B distributor / wholesale buyer / contract negotiation **and** agent mailbox not selected
+- Calling skill explicitly names a sales@ pool persona (Алексей, Анна Виноградова, James, Emma)
 - Calling skill passes `inbox: sales` parameter
 - Body topic is pricing / volumes / distribution terms / exclusivity / commercial offer
 - Continuity check finds an existing thread signed by a sales@ persona

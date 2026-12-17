@@ -106,6 +106,9 @@ export interface Env {
   ORGANIZATION?: Fetcher;   // authenticated @dasexpertenbot delivery through organizacia
   /** Konsol Payment Service key — UGC payouts over SBP (card SECRETS/konsol.md). Never logged. */
   KONSOL_API_KEY?: string;
+  /** CDEK API v2 B2B credentials (contract IM-CHEL70-595, SECRETS/cdek.md). Never logged. */
+  CDEK_CLIENT_ID?: string;
+  CDEK_CLIENT_SECRET?: string;
   META_IG_MESSAGING_TOKEN?: string;
   META_IG_APP_SECRET?: string;  // SECRETS/meta-app-daswa.md — signs Instagram webhook deliveries
   META_IG_VERIFY_TOKEN?: string;  // SECRETS/meta-app-daswa.md — webhook subscription handshake  // SECRETS/instagram.md — Instagram Direct for Diana

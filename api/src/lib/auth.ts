@@ -197,7 +197,7 @@ export async function destroySession(db: D1Database, token: string): Promise<voi
 // ---------------------------------------------------------------------------
 
 export const ALL_MODULES = [
-  '/', '/partners', '/operations', '/planner', '/products', '/warehouses',
+  '/', '/partners', '/operations', '/planner', '/products', '/warehouses', '/cdek',
   '/marketplaces', '/reviews', '/ugc', '/crm', '/whatsapp', '/caller', '/finance', '/analytics',
   '/knowledge', '/settings',
 ] as const;

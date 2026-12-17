@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import {
-  Home, Users, FileText, Package, Warehouse, ShoppingCart,
+  Home, Users, FileText, Package, Warehouse, Truck, ShoppingCart,
   Headphones, BarChart3, Wallet, Settings, Calculator, MessageSquare, Mail,
   Network, LogOut, Clapperboard, PhoneCall,
 } from 'lucide-react';
@@ -22,6 +22,7 @@ const NAV_ITEMS: NavItem[] = [
   { name: 'Operations',   icon: FileText,      href: '/operations' },
   { name: 'Planner',      icon: Calculator,    href: '/planner' },
   { name: 'Warehouses',   icon: Warehouse,     href: '/warehouses' },
+  { name: 'CDEK B2B',     icon: Truck,         href: '/cdek' },
   { name: 'Marketplaces', icon: ShoppingCart,  href: '/marketplaces' },
   { name: 'Reviews',      icon: MessageSquare, href: '/reviews' },
   { name: 'UGC',          icon: Clapperboard,  href: '/ugc' },

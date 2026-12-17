@@ -103,7 +103,7 @@ export function clearAuth(): void {
 // ---------------------------------------------------------------------------
 
 export const ALL_MODULES = [
-  '/', '/partners', '/operations', '/planner', '/products', '/warehouses',
+  '/', '/partners', '/operations', '/planner', '/products', '/warehouses', '/cdek',
   '/marketplaces', '/reviews', '/ugc', '/crm', '/emailer', '/caller', '/whatsapp', '/finance', '/analytics',
   '/knowledge', '/settings',
 ] as const;

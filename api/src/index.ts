@@ -111,6 +111,7 @@ import { handleScheduled } from './scheduled';
 import { handleInboundEmail } from './lib/email-inbound';
 import { authGate } from './lib/auth-gate';
 import { handleKonsolCallback } from './lib/ugc-payout-store';
+import cdekRoutes, { handleCdekWebhook } from './routes/cdek';
 
 const app = new Hono<{ Bindings: Env }>();
 
@@ -315,6 +316,7 @@ app.route('/api/stocks', stocksRoutes);
 app.route('/api/stock-movements', stockMovementsRoutes);
 app.route('/api/inventory-sessions', inventorySessionsRoutes);
 app.route('/api/warehouses', warehousesRoutes);
+app.route('/api/cdek', cdekRoutes);
 app.route('/admin', adminMigrationsRoutes);
 app.route('/api/admin/auto-heal', adminAutoHealRoutes);
 app.route('/api/admin', adminResyncPricesRoutes);
@@ -339,6 +341,16 @@ app.post('/webhooks/konsol', async (c) => {
     return c.json({ ok: true, result: out });
   } catch (e) {
     console.error('[konsol-callback]', e instanceof Error ? e.message : String(e));
+    return c.json({ ok: false }, 500);
+  }
+});
+app.post('/webhooks/cdek', async (c) => {
+  const body = await c.req.json().catch(() => null);
+  try {
+    const out = await handleCdekWebhook(c.env, body);
+    return c.json({ ok: true, result: out });
+  } catch (e) {
+    console.error('[cdek-webhook]', e instanceof Error ? e.message : String(e));
     return c.json({ ok: false }, 500);
   }
 });

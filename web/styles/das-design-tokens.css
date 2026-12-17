@@ -385,7 +385,7 @@ body {
   font-weight: 800; font-size: 14px;
   display: flex; align-items: center; justify-content: center; gap: 8px;
   cursor: pointer;
-  box-shadow: 0 6px 14px -6px rgba(23,191,80,0.55);
+  box-shadow: 0 6px 14px -6px var(--mail-glow);
   transition: background 0.15s ease, transform 0.1s ease;
   margin-bottom: 18px;
 }
@@ -412,7 +412,7 @@ body {
 }
 .dxmail .sidebar-note {
   margin-top: auto;
-  background: linear-gradient(135deg, #EAF9F0, #E8F4FF);
+  background: linear-gradient(135deg, var(--paper-sunk), rgba(229, 32, 44, 0.08));
   border: 1px solid var(--line);
   border-radius: 14px;
   padding: 12px;
@@ -538,7 +538,7 @@ body {
   padding: 9px 12px;
   transition: border-color 0.15s ease, box-shadow 0.15s ease;
 }
-.dxmail .search:focus-within { border-color: var(--green); box-shadow: 0 0 0 3px rgba(23,191,80,0.12); }
+.dxmail .search:focus-within { border-color: var(--green); box-shadow: 0 0 0 3px var(--mail-ring); }
 .dxmail .search input {
   border: none; outline: none; background: transparent;
   font-family: 'Manrope', sans-serif; font-size: 13px; font-weight: 600;
@@ -659,7 +659,7 @@ body {
   box-shadow: 0 2px 8px -4px rgba(14,31,46,0.08);
   transition: border-color 0.15s ease, box-shadow 0.15s ease;
 }
-.dxmail .replybar:focus-within { border-color: var(--green); box-shadow: 0 0 0 3px rgba(23,191,80,0.12); }
+.dxmail .replybar:focus-within { border-color: var(--green); box-shadow: 0 0 0 3px var(--mail-ring); }
 .dxmail .replybar input {
   flex: 1; border: none; outline: none; background: transparent;
   font-family: 'Manrope', sans-serif; font-size: 13.5px; font-weight: 600; color: var(--navy);
@@ -748,7 +748,7 @@ body {
 .dxmail .phone .starb { padding: 8px; margin: -8px -4px -8px auto; min-width: 40px; min-height: 40px; display: flex; align-items: center; justify-content: center; }
 .dxmail .phone .empty { padding: 60px 24px; font-size: 14px; }
 
-.dxmail .fab { position: absolute; right: 16px; bottom: 86px; background: var(--green); color: white; border: none; border-radius: 18px; padding: 16px 20px; font-family: 'Manrope', sans-serif; font-weight: 800; font-size: 14.5px; display: flex; align-items: center; gap: 9px; cursor: pointer; box-shadow: 0 8px 20px -4px rgba(23,191,80,0.5); z-index: 20; }
+.dxmail .fab { position: absolute; right: 16px; bottom: 86px; background: var(--green); color: white; border: none; border-radius: 18px; padding: 16px 20px; font-family: 'Manrope', sans-serif; font-weight: 800; font-size: 14.5px; display: flex; align-items: center; gap: 9px; cursor: pointer; box-shadow: 0 8px 20px -4px var(--mail-glow); z-index: 20; }
 .dxmail .fab:active { transform: scale(0.94); background: var(--green-dark); }
 
 .dxmail .mnav { position: absolute; left: 0; right: 0; bottom: 0; background: var(--white); border-top: 1px solid var(--line); display: flex; padding: 6px 4px 10px 4px; z-index: 20; }
@@ -792,7 +792,7 @@ body {
 @keyframes dxmail-snackIn { from { transform: translate(-50%, 12px); opacity: 0; } to { transform: translate(-50%, 0); opacity: 1; } }
 .dxmail .undo-btn {
   margin-left: auto; background: none; border: none;
-  color: #4ADE80; font-family: 'Manrope', sans-serif;
+  color: var(--brand-gold); font-family: 'Manrope', sans-serif;
   font-size: 13px; font-weight: 800; cursor: pointer;
   display: flex; align-items: center; gap: 5px;
   padding: 6px 8px; min-height: 40px;
@@ -826,7 +826,7 @@ body {
 }
 .dxmail .cmodal-label input:focus,
 .dxmail .cmodal-label select:focus,
-.dxmail .cmodal-label textarea:focus { border-color: var(--green); box-shadow: 0 0 0 3px rgba(23,191,80,0.12); }
+.dxmail .cmodal-label textarea:focus { border-color: var(--green); box-shadow: 0 0 0 3px var(--mail-ring); }
 .dxmail .cmodal-err { display: flex; align-items: center; gap: 6px; color: #E5484D; font-size: 12.5px; font-weight: 700; margin-bottom: 10px; }
 .dxmail .cmodal-actions { display: flex; align-items: center; gap: 10px; }
 .dxmail .cmodal-cancel { background: none; border: none; color: var(--slate); font-family: 'Manrope', sans-serif; font-size: 13px; font-weight: 700; cursor: pointer; padding: 10px 12px; }

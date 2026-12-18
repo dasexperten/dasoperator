@@ -144,8 +144,11 @@ export default function CdekB2BPage() {
         const { operation, line_items } = opRes.result;
         const opLabel = operation.reference || operation.id;
         setLinkedOperationLabel(opLabel);
-        const totalUnits = (line_items || []).reduce((sum, li) => sum + Number(li.quantity || 0), 0);
-        if (totalUnits > 0) {
+        const totalCartons = (line_items || []).reduce((sum, li) => sum + Number(li.cartons || 0), 0);
+        const totalUnits = (line_items || []).reduce((sum, li) => sum + Number(li.qty || 0), 0);
+        if (totalCartons > 0) {
+          setBoxesCount(Math.max(1, Math.round(totalCartons)));
+        } else if (totalUnits > 0) {
           setBoxesCount(Math.max(1, Math.ceil(totalUnits / 72)));
         }
         const partnerId = operation.partner_id;

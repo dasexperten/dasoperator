@@ -680,6 +680,18 @@ export async function handleScheduled(
       }
     }
 
+    // Daily at 21:30 UTC (00:30 MSK / 01:30 Yerevan) — auto-deduct issued VN e-invoice sales from SWH.
+    if (nowUtc.getUTCHours() === 21 && nowUtc.getUTCMinutes() >= 30 && nowUtc.getUTCMinutes() < 45) {
+      try {
+        const { syncVnEinvoiceSwhDeductions } = await import('./lib/vn-swh-sync');
+        const vnRes = await syncVnEinvoiceSwhDeductions(env);
+        console.log(`[cron:vn-swh-sync] ${JSON.stringify(vnRes)}`);
+      } catch (e) {
+        recordFailure(e);
+        console.error('[cron:vn-swh-sync] failed:', e);
+      }
+    }
+
     // The model-free steps of this slot run in their own erp-* workers (api/src/cron-steps.ts):
     // promo refill, marketplace pull, mail index, .ru track, .ru orders, loyalty keys.
     // The RetailCRM export finished (crm_sync_state retailcrm:orders_page = done) and was removed.

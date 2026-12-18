@@ -57,6 +57,7 @@ import marketplacesRoutes from './routes/marketplaces';
 import shopeeDatacenterRoutes from './routes/shopee-datacenter';
 import marketplacesExtrasRoutes from './routes/marketplaces-extras';
 import marketplacesPromosRoutes from './routes/marketplaces-promos';
+import ozonFboSuppliesRoutes from './routes/ozon-fbo-supplies';
 import externalStocksRoutes from './routes/external-stocks';
 import externalRequestsRoutes from './routes/external-requests';
 import bundlingRoutes from './routes/bundling';
@@ -278,6 +279,7 @@ app.route('/api/operations', operationDocsRoutes);  // /upload-document — must
 app.route('/api/operations', operationsRoutes);
 app.route('/api/operations', operationsImportRoutes);  // adds /parse-excel
 app.route('/api/marketplace-pull', marketplacePullRoutes);
+app.route('/api/ozon-fbo-supplies', ozonFboSuppliesRoutes);
 app.route('/api/dashboard', salesBreakdownRoutes);
 app.route('/api/reviews', reviewsRoutes);
 app.route('/api/marketplace-chats', marketplaceChats);

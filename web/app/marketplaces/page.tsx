@@ -18,6 +18,7 @@ import { apiPost, apiDelete } from '@/lib/api';
 import { WbFbsBoard } from '@/components/marketplaces/wb-fbs';
 import { WbLibrary } from '@/components/marketplaces/wb-library';
 import OzonBoostSales from '@/components/marketplaces/ozon-boost-sales';
+import OzonFboSuppliesBoard from '@/components/marketplaces/ozon-fbo-supplies';
 
 const OZON_BLUE = 'rgb(0, 91, 255)';
 
@@ -149,7 +150,7 @@ interface RunRow {
 }
 
 type FilterType = 'toship' | 'top5' | 'stockout' | 'overstock' | null;
-type Tab = 'overview' | 'ozon-promos' | 'ozon' | 'wb' | 'wb-library' | 'merchant' | 'shopee' | 'tiktok' | 'lazada';
+type Tab = 'overview' | 'ozon-promos' | 'ozon' | 'ozon-supplies' | 'wb' | 'wb-library' | 'merchant' | 'shopee' | 'tiktok' | 'lazada';
 
 function fmt(n: number | null | undefined): string {
   if (n == null) return '—';
@@ -160,12 +161,13 @@ export default function MarketplacesPage() {
   const [tab, setTab] = useState<Tab>('overview');
   useEffect(() => {
     const requested = new URLSearchParams(window.location.search).get('tab');
-    if (requested === 'tiktok' || requested === 'shopee' || requested === 'lazada' || requested === 'ozon-promos') setTab(requested);
+    if (requested === 'tiktok' || requested === 'shopee' || requested === 'lazada' || requested === 'ozon-promos' || requested === 'ozon-supplies') setTab(requested);
   }, []);
 
   const tabs: Array<{ key: Tab; label: string; accent: string }> = [
     { key: 'overview', label: 'Overview', accent: 'var(--fg-1)' },
     { key: 'ozon', label: 'Ozon FBO', accent: OZON_BLUE },
+    { key: 'ozon-supplies', label: 'Ozon shipments', accent: OZON_BLUE },
     { key: 'ozon-promos', label: 'Ozon promotions', accent: OZON_BLUE },
     { key: 'wb', label: 'WB FBS', accent: WB_PINK },
     { key: 'wb-library', label: 'WB library', accent: WB_PINK },
@@ -212,6 +214,7 @@ export default function MarketplacesPage() {
 
       {tab === 'overview' && <ChannelsOverview onOpen={openChannel} />}
       {tab === 'ozon' && <FboDashboard config={OZON_CONFIG} key="ozon" />}
+      {tab === 'ozon-supplies' && <div style={OZON_THEME}><OzonFboSuppliesBoard /></div>}
       {tab === 'ozon-promos' && <div className="space-y-6"><OzonBoostSales /><div style={OZON_THEME}><OzonPromotionsWidget /></div></div>}
       {/* WB is FBS-only since 2026-09-19 (Owner): the FBO planner is retired for WB. */}
       {tab === 'wb' && <WbFbsBoard />}

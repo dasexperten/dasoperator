@@ -73,7 +73,7 @@ partners.get('/', async (c) => {
        COALESCE(ct.contract_no, p.contract_no) as contract_no,
        COALESCE(ct.signed_date, p.contract_date) as contract_date,
        p.status, p.crm_status, p.partner_type, p.kind,
-       p.partner_language`
+       p.partner_language, p.order_quant_mode`
     : `p.id, p.trade_name, p.legal_name, p.country,
        p.tax_id, p.iban, p.swift_bic, p.bank_name, p.contact_person,
        p.linked_entity_id, comp.abbreviation as entity_abbreviation,
@@ -82,7 +82,7 @@ partners.get('/', async (c) => {
        COALESCE(ct.contract_no, p.contract_no) as contract_no,
        COALESCE(ct.signed_date, p.contract_date) as contract_date,
        p.email, p.status, p.crm_status, p.partner_type, p.kind, p.notes,
-       p.partner_language,
+       p.partner_language, p.order_quant_mode,
        p.created_at, p.updated_at`;
 
   const sql = `
@@ -256,7 +256,7 @@ partners.get('/:slug', async (c) => {
       COALESCE(ct.contract_no, p.contract_no) as contract_no,
       COALESCE(ct.signed_date, p.contract_date) as contract_date,
       p.email, p.status, p.crm_status, p.partner_type, p.notes,
-      p.partner_language,
+      p.partner_language, p.order_quant_mode,
       p.legal_name_local, p.registered_address_local,
       p.kpp, p.inn, p.ogrn,
       p.payment_terms, p.preferred_incoterms, p.preferred_invoice_language,

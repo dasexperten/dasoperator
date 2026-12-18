@@ -575,6 +575,7 @@ export interface Partner {
   contact_person?: string | null;
   linked_entity_id?: string | null;
   price_type_id?: string | null;
+  order_quant_mode?: 'carton' | 'inner_box' | null;
   currency?: string | null;
   contract_no?: string | null;
   contract_date?: number | null;

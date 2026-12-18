@@ -18,7 +18,9 @@ const productsPricing = new Hono<{ Bindings: Env }>();
 
 interface PricingContext {
   price_type_id: string | null;
+  partner_id: string;
   currency: string;
+  our_company_id: string;
 }
 
 interface DbPriceRow {
@@ -44,7 +46,7 @@ productsPricing.get('/:productId/price', async (c) => {
     priceTypeId = directPriceTypeId;
   } else if (contractId) {
     const ctx = await c.env.DB.prepare(`
-      SELECT p.price_type_id, c.currency
+      SELECT p.price_type_id, p.id AS partner_id, c.currency, c.our_company_id
       FROM contracts c
       JOIN partners p ON c.partner_id = p.id
       WHERE c.id = ? AND c.deleted_at IS NULL AND p.deleted_at IS NULL
@@ -57,8 +59,37 @@ productsPricing.get('/:productId/price', async (c) => {
       }]);
     }
 
-    priceTypeId = ctx.price_type_id;
-    contractCurrency = ctx.currency;
+    // Entity-driven currency/price-list rule (Owner 2026-12-18):
+    //   DEE (Das Experten Eurasia) → RUB price list
+    //   DEI (Das Experten International) → USD price list
+    const wantCurrency =
+      ctx.our_company_id === 'dee' ? 'RUB'
+      : ctx.our_company_id === 'dei' ? 'USD'
+      : ctx.currency;
+    contractCurrency = wantCurrency || ctx.currency;
+
+    // Resolve price_type_id matching the seller entity's currency:
+    // 1) If partner's assigned price_type already matches wantCurrency, use it.
+    // 2) Otherwise try partner-specific currency list (e.g. dasex_group_rub / dasex_group).
+    // 3) Otherwise fall back to distr_rub (for DEE/RUB) or distr_usd (for DEI/USD).
+    let resolvedType: string | null = ctx.price_type_id;
+    if (wantCurrency) {
+      const assigned = resolvedType
+        ? await c.env.DB.prepare('SELECT id, currency FROM price_types WHERE id = ?').bind(resolvedType).first<{ id: string; currency: string }>()
+        : null;
+      if (!assigned || assigned.currency !== wantCurrency) {
+        const candidates = wantCurrency === 'RUB'
+          ? [`${ctx.partner_id}_rub`, resolvedType ? `${resolvedType}_rub` : '', 'distr_rub'].filter(Boolean)
+          : [ctx.partner_id, resolvedType ? resolvedType.replace(/_rub$/, '') : '', 'distr_usd'].filter(Boolean);
+        resolvedType = null;
+        for (const cand of candidates) {
+          const hit = await c.env.DB.prepare('SELECT id, currency FROM price_types WHERE id = ? AND currency = ?')
+            .bind(cand, wantCurrency).first<{ id: string; currency: string }>();
+          if (hit) { resolvedType = hit.id; break; }
+        }
+      }
+    }
+    priceTypeId = resolvedType;
 
     if (!priceTypeId) {
       return ok(c, {

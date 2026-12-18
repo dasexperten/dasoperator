@@ -1540,7 +1540,9 @@ export default function NewOperationClient({ partnerSlug }: { partnerSlug: strin
                             <Th>SKU</Th>
                             <Th>Name</Th>
                             {showStockColumn && <Th>In stock</Th>}
-                            <th style={{ textAlign: 'left', fontSize: '12px', fontWeight: 600, color: '#6B4A1F', textTransform: 'uppercase', letterSpacing: '0', padding: '8px 12px', backgroundColor: '#F5EBDC', borderLeft: '1px solid #E8D7B5', borderRight: '1px solid #E8D7B5' }}>Cartons</th>
+                            <th style={{ textAlign: 'left', fontSize: '12px', fontWeight: 600, color: '#6B4A1F', textTransform: 'uppercase', letterSpacing: '0', padding: '8px 12px', backgroundColor: '#F5EBDC', borderLeft: '1px solid #E8D7B5', borderRight: '1px solid #E8D7B5' }}>
+                              {opType === 'sale' && partner?.order_quant_mode === 'inner_box' ? 'Inner boxes' : 'Cartons'}
+                            </th>
                             <Th>Pieces</Th>
                             <Th>Price ({effectiveCurrency || '—'})</Th>
                             <Th>Total</Th>
@@ -1549,7 +1551,10 @@ export default function NewOperationClient({ partnerSlug }: { partnerSlug: strin
                         <tbody>
                           {g.items.map((p) => {
                             const e = entries[p.id] ?? { pieces: 0, unit_price: 0 };
-                            const ctnQty = p.ctn_qty ?? 0;
+                            const useInnerBox = opType === 'sale' && partner?.order_quant_mode === 'inner_box';
+                            const ctnQty = useInnerBox
+                              ? ((p.pieces_per_case && p.pieces_per_case > 0) ? p.pieces_per_case : (p.ctn_qty ?? 0))
+                              : (p.ctn_qty ?? 0);
                             const cartonsDisplay = ctnQty > 0 && e.pieces > 0
                               ? Math.round((e.pieces / ctnQty) * 100) / 100
                               : 0;
@@ -1629,6 +1634,7 @@ export default function NewOperationClient({ partnerSlug }: { partnerSlug: strin
                                     }}
                                     disabled={!isReadyForDetails}
                                     min={0}
+                                    step={useInnerBox && ctnQty > 0 ? ctnQty : 1}
                                     placeholder=""
                                     className="w-24 px-2 py-1 text-sm focus:outline-none text-right"
                                     style={{ backgroundColor: 'var(--paper-sunk)', border: '1px solid var(--border-hairline)', borderRadius: 'var(--radius-xs)', fontWeight: 700 }}

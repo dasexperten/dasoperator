@@ -13,7 +13,7 @@ import { Search, Loader2, Plus, ChevronUp, ChevronDown, RefreshCw } from 'lucide
 import { CopyableValue } from '@/components/ui/copyable';
 import { ProductsPartnersTabs } from '@/components/products-partners/products-partners-tabs';
 import {
-  getProductsList, getProductsWithStock, getPricelistMap, resyncPrices,
+  getProductsList, getProductsWithStock, getPricelistMap, getPriceTypes, resyncPrices,
   type ProductListItem, type ProductWithStock,
 } from '@/lib/api';
 
@@ -77,6 +77,7 @@ export default function ProductsPage() {
   const [manufacturerFilter, setManufacturerFilter] = useState<string>('all');
   const [sortKey, setSortKey] = useState<SortKey>('monthly');
   const [sortDir, setSortDir] = useState<SortDir>('desc');
+  const [priceTypes, setPriceTypes] = useState<Array<{ id: string; label: string; currency: string }>>(PRICE_TYPES);
   const [priceTypeId, setPriceTypeId] = useState<string>('distr_usd');
   const [priceMap, setPriceMap] = useState<Record<string, number>>({});
   const [priceCurrency, setPriceCurrency] = useState<string>('USD');
@@ -89,10 +90,18 @@ export default function ProductsPage() {
     const fetchAll = async () => {
       setLoading(true);
       try {
-        const [listRes, stockRes] = await Promise.all([
+        const [listRes, stockRes, ptRes] = await Promise.all([
           getProductsList(),
           getProductsWithStock(),
+          getPriceTypes().catch(() => null),
         ]);
+        if (ptRes && ptRes.success && ptRes.result && ptRes.result.price_types.length > 0) {
+          setPriceTypes(
+            ptRes.result.price_types
+              .filter((pt) => pt.active !== 0)
+              .map((pt) => ({ id: pt.id, label: pt.code, currency: pt.currency }))
+          );
+        }
 
         if (!listRes.success || !listRes.result) {
           setError(listRes.errors?.[0]?.message ?? 'Failed to load products');
@@ -356,7 +365,7 @@ export default function ProductsPage() {
               color: 'var(--fg-1)',
             }}
           >
-            {PRICE_TYPES.map((pt) => (
+            {priceTypes.map((pt) => (
               <option key={pt.id} value={pt.id}>{pt.label}</option>
             ))}
           </select>

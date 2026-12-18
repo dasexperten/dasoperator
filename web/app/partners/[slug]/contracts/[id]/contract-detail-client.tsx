@@ -2,8 +2,10 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { Loader2, Upload, FileText, Eye, Replace, Trash2, Pencil, X, Check } from 'lucide-react';
+import Link from 'next/link';
 import {
-  getContract, getPartner, type Contract, type Partner,
+  getContract, getPartner, getPricelistMap, getProductsList,
+  type Contract, type Partner, type ProductListItem,
   getContractFileUrl, uploadContractFile, deleteContractFile,
   patchContract, type PatchContractBody, type AgreementType,
 } from '@/lib/api';
@@ -177,7 +179,125 @@ export default function ContractDetailClient({ partnerSlug, contractId }: { part
         </div>
       )}
 
+      <ContractPricesSection
+        priceTypeId={(partner as { price_type_id?: string | null } | null)?.price_type_id ?? null}
+        priceTypeCode={(partner as { price_type_code?: string | null } | null)?.price_type_code ?? null}
+        currency={contract.currency}
+      />
+
       <ContractFileSection contract={contract} onChange={(updated) => setContract(updated)} />
+    </div>
+  );
+}
+
+function ContractPricesSection({
+  priceTypeId,
+  priceTypeCode,
+  currency,
+}: {
+  priceTypeId: string | null;
+  priceTypeCode: string | null;
+  currency: string;
+}) {
+  const [prices, setPrices] = useState<Array<{ sku: string; productId: string; name: string; price: number }>>([]);
+  const [loading, setLoading] = useState(false);
+  const [listCurrency, setListCurrency] = useState(currency);
+
+  useEffect(() => {
+    if (!priceTypeId) {
+      setPrices([]);
+      return;
+    }
+    let cancelled = false;
+    setLoading(true);
+    Promise.all([getPricelistMap(priceTypeId), getProductsList()])
+      .then(([plRes, prodRes]) => {
+        if (cancelled) return;
+        if (!plRes.success || !plRes.result) {
+          setPrices([]);
+          return;
+        }
+        setListCurrency(plRes.result.currency || currency);
+        const nameBySku = new Map<string, ProductListItem>();
+        if (prodRes.success && prodRes.result) {
+          for (const p of prodRes.result.products) {
+            nameBySku.set(p.id.toUpperCase(), p);
+          }
+        }
+        const rows = Object.entries(plRes.result.prices)
+          .map(([sku, price]) => {
+            const prod = nameBySku.get(sku.toUpperCase());
+            return {
+              sku: sku.toUpperCase(),
+              productId: prod?.id ?? sku.toLowerCase(),
+              name: prod?.product_name ?? sku,
+              price,
+            };
+          })
+          .sort((a, b) => a.sku.localeCompare(b.sku));
+        setPrices(rows);
+      })
+      .catch(() => { if (!cancelled) setPrices([]); })
+      .finally(() => { if (!cancelled) setLoading(false); });
+    return () => { cancelled = true; };
+  }, [priceTypeId, currency]);
+
+  if (!priceTypeId) return null;
+
+  return (
+    <div
+      className="p-5"
+      style={{
+        backgroundColor: 'var(--paper)',
+        border: '1px solid var(--border-hairline)',
+        borderRadius: 'var(--radius-md)',
+      }}
+    >
+      <div className="flex items-center justify-between mb-3">
+        <div>
+          <div style={{ fontSize: '14px', fontWeight: 700, color: 'var(--fg-1)', textTransform: 'uppercase' }}>
+            Contract Prices
+          </div>
+          <div style={{ fontSize: '13px', color: 'var(--fg-3)' }}>
+            {priceTypeCode ?? priceTypeId} · {prices.length} SKU{prices.length === 1 ? '' : 's'} ({listCurrency})
+          </div>
+        </div>
+      </div>
+
+      {loading ? (
+        <div className="flex items-center gap-2 py-4" style={{ fontSize: '14px', color: 'var(--fg-3)' }}>
+          <Loader2 className="h-4 w-4 animate-spin" /> Loading prices…
+        </div>
+      ) : prices.length === 0 ? (
+        <div style={{ fontSize: '14px', color: 'var(--fg-3)' }}>No active prices in {priceTypeCode ?? priceTypeId}.</div>
+      ) : (
+        <div className="overflow-x-auto">
+          <table className="w-full" style={{ borderCollapse: 'collapse' }}>
+            <thead>
+              <tr style={{ borderBottom: '1px solid var(--border-hairline)', textAlign: 'left' }}>
+                <th className="py-2 pr-4" style={{ fontSize: '12px', color: 'var(--fg-3)', textTransform: 'uppercase' }}>SKU</th>
+                <th className="py-2 pr-4" style={{ fontSize: '12px', color: 'var(--fg-3)', textTransform: 'uppercase' }}>Product</th>
+                <th className="py-2 text-right" style={{ fontSize: '12px', color: 'var(--fg-3)', textTransform: 'uppercase' }}>Contract Price ({listCurrency})</th>
+              </tr>
+            </thead>
+            <tbody>
+              {prices.map((row) => (
+                <tr key={row.sku} style={{ borderBottom: '1px solid var(--border-hairline)' }}>
+                  <td className="py-2 pr-4" style={{ fontSize: '14px', fontWeight: 700 }}>
+                    <Link href={`/products/${row.productId}`} style={{ color: 'var(--fg-1)', textDecoration: 'none' }}>
+                      {row.sku}
+                    </Link>
+                  </td>
+                  <td className="py-2 pr-4" style={{ fontSize: '14px', color: 'var(--fg-2)' }}>{row.name}</td>
+                  <td className="py-2 text-right" style={{ fontSize: '14px', fontWeight: 700, fontVariantNumeric: 'tabular-nums', color: 'var(--fg-1)' }}>
+                    {row.price.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} {listCurrency}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
     </div>
   );
 }

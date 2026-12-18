@@ -110,6 +110,9 @@ export default function NewOperationClient({ partnerSlug }: { partnerSlug: strin
   // Purchase pricelist — SKU → decimal price in CNY (from R2 via /api/pricer/list).
   // Loaded once when opType becomes 'purchase'. Used by handleProductChange.
   const [purchasePrices, setPurchasePrices] = useState<Record<string, number>>({});
+  // Sale contract pricelist — SKU → decimal price from partner.price_type_id.
+  // Preloaded so fixed contract prices appear immediately in the table & autofill synchronously.
+  const [salePrices, setSalePrices] = useState<Record<string, number>>({});
 
   // Raw text of decimal cells while they are being typed, keyed "<col>:<productId>".
   // Without it a controlled numeric value eats "0" and a trailing "." (0.5 / 1.5
@@ -410,6 +413,20 @@ export default function NewOperationClient({ partnerSlug }: { partnerSlug: strin
     }).catch(() => setPurchasePrices({}));
   }, [opType]);
 
+  // Sale contract pricelist — load whenever partner has a price_type_id in sale mode.
+  useEffect(() => {
+    const ptId = (partner as { price_type_id?: string | null } | null)?.price_type_id;
+    if (opType !== 'sale' || !ptId) {
+      setSalePrices({});
+      return;
+    }
+    getPricelistMap(ptId).then((res) => {
+      if (res.success && res.result) {
+        setSalePrices(res.result.prices);
+      }
+    }).catch(() => setSalePrices({}));
+  }, [opType, partner]);
+
   // Reload on-hand stock for the selected outgoing warehouse.
   // Empty when no warehouse selected — column hides naturally.
   useEffect(() => {
@@ -557,6 +574,11 @@ export default function NewOperationClient({ partnerSlug }: { partnerSlug: strin
     const current = entries[productId];
     if (current && current.unit_price > 0) return;
     if (opType === 'sale' && contractId) {
+      const cached = salePrices[productId.toUpperCase()];
+      if (cached !== undefined && cached > 0) {
+        updateEntry(productId, { unit_price: cached });
+        return;
+      }
       try {
         const res = await getProductPriceForContract(productId, contractId);
         if (res.success && res.result?.price) {
@@ -1534,7 +1556,12 @@ export default function NewOperationClient({ partnerSlug }: { partnerSlug: strin
                             const lineTotal = e.pieces > 0 && e.unit_price > 0
                               ? Math.round(e.pieces * e.unit_price * 100) / 100
                               : 0;
-                            const noPrice = e.unit_price <= 0;
+                            const presetPrice = opType === 'sale'
+                              ? salePrices[p.id.toUpperCase()]
+                              : opType === 'purchase'
+                                ? purchasePrices[p.id.toUpperCase()]
+                                : undefined;
+                            const noPrice = e.unit_price <= 0 && !presetPrice;
                             const rowMissingPrice = e.pieces > 0 && e.unit_price <= 0;
 
                             return (
@@ -1625,7 +1652,7 @@ export default function NewOperationClient({ partnerSlug }: { partnerSlug: strin
                                       updateEntry(p.id, { unit_price: v });
                                     }}
                                     disabled={!isReadyForDetails}
-                                    placeholder={noPrice ? 'no price set' : '0.00'}
+                                    placeholder={presetPrice !== undefined ? presetPrice.toFixed(2) : (noPrice ? 'no price set' : '0.00')}
                                     className="w-28 px-2 py-1 text-sm focus:outline-none text-right"
                                     style={{
                                       backgroundColor: rowMissingPrice ? 'rgba(226,75,74,0.08)' : 'var(--paper-sunk)',

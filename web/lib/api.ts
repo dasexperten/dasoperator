@@ -373,6 +373,19 @@ export async function getPricelistMap(priceTypeId: string) {
   return apiGet<PricelistResponse>(`/api/pricer/list/${priceTypeId}`);
 }
 
+export interface PriceTypeItem {
+  id: string;
+  code: string;
+  description: string | null;
+  currency: string;
+  used_by_entity: string | null;
+  active: number;
+}
+
+export async function getPriceTypes() {
+  return apiGet<{ count: number; price_types: PriceTypeItem[] }>('/api/price-types');
+}
+
 // Activity (recent stock movements for a SKU)
 export interface ProductActivityRow {
   id: string;

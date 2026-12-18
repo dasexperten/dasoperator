@@ -310,6 +310,7 @@ export default function WarehousesPage() {
   const SPECIAL_COLS: Array<{ key: string; label: string }> = [
     { key: 'otw', label: 'OTW (on the way)' },
     { key: 'ozon', label: 'Ozon' },
+    { key: 'wb', label: 'Wildberries' },
     { key: 'total', label: 'Total' },
   ];
 
@@ -379,6 +380,7 @@ export default function WarehousesPage() {
           {!loading && (
             <p className="mt-2" style={{ fontSize: 'var(--fs-body-sm)', color: 'var(--fg-2)' }}>
               Ozon: свободно к продаже, без резерва под заказы.
+              {wbStale && ` WB: данные от ${formatShortDate(wbSyncedAt)}, обновление остановлено, в итог не входят.`}
             </p>
           )}
         </div>
@@ -509,6 +511,14 @@ export default function WarehousesPage() {
                   sort={sort}
                   onClick={handleSortClick}
                 >Ozon · free</SortableTh>}
+                {showCol('wb') && <SortableTh
+                  center
+                  withParens
+                  bg={MARKETPLACE_TINT.wb}
+                  sortKey="wb"
+                  sort={sort}
+                  onClick={handleSortClick}
+                >{wbStale ? `WB · ${formatShortDate(wbSyncedAt)}` : 'WB'}</SortableTh>}
                 {showCol('total') && <SortableTh
                   center
                   accent
@@ -539,9 +549,12 @@ export default function WarehousesPage() {
 
                   const mp = marketplaces[p.id];
                   const ozonVal = mp?.ozon_units ?? 0;
-                  // Our internal stock for Ozon hidden warehouse — populated
-                  // by transfer LBR → ozon operations from Phase 5+.
+                  const wbVal   = mp?.wb_units ?? 0;
+                  // Our internal stock for Ozon/WB hidden warehouses — populated
+                  // by transfer LBR → ozon/wb operations from Phase 5+. Until
+                  // then, shows 0.
                   const ourOzonVal = byWh['ozon'] ?? 0;
+                  const ourWbVal   = byWh['wb'] ?? 0;
 
                   return (
                     <tr key={p.id} style={{ borderBottom: '1px solid var(--border-hairline)' }}>
@@ -571,6 +584,7 @@ export default function WarehousesPage() {
                       })}
                       {showCol('otw') && <OtwCellTd value={otwQty} />}
                       {showCol('ozon') && <MarketplaceCellTd value={ozonVal} ourValue={ourOzonVal} tint={MARKETPLACE_TINT.ozon} />}
+                      {showCol('wb') && <MarketplaceCellTd value={wbVal}   ourValue={ourWbVal}   tint={MARKETPLACE_TINT.wb} stale={wbStale} />}
                       {showCol('total') && (
                         <td className="px-3 py-2 text-right" style={{
                           fontSize: '14px',
@@ -643,6 +657,19 @@ export default function WarehousesPage() {
                     <div style={{ display: 'grid', gridTemplateColumns: '1fr 56px', columnGap: '4px', alignItems: 'baseline' }}>
                       <span style={{ textAlign: 'right', whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>
                         {marketplaceTotals.ozon.toLocaleString('en-US')}
+                      </span>
+                      <span />
+                    </div>
+                  </td>}
+                  {showCol('wb') && <td className="px-3 py-2" style={{
+                    fontSize: '14px',
+                    fontWeight: 700,
+                    color: wbStale ? 'var(--fg-muted)' : 'var(--fg-1)',
+                    backgroundColor: MARKETPLACE_TINT.wb,
+                  }}>
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 56px', columnGap: '4px', alignItems: 'baseline' }}>
+                      <span style={{ textAlign: 'right', whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>
+                        {marketplaceTotals.wb.toLocaleString('en-US')}
                       </span>
                       <span />
                     </div>

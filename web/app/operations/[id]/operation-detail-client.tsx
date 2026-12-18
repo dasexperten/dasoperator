@@ -31,7 +31,9 @@ import { operationTotals, operationSettlement } from '@/lib/operation-finance';
 import Breadcrumb from '@/components/layout/breadcrumb';
 import DocumentActionBar from '@/components/operations/document-action-bar';
 import VietnamInvoicePanel from '@/components/operations/vietnam-invoice-panel';
-import CdekShipmentModal, { CDEK_BUYER_IDS } from '@/components/operations/cdek-shipment-modal';
+import CdekShipmentModal from '@/components/operations/cdek-shipment-modal';
+
+const CDEK_BUYER_IDS = new Set(['tander', 'dm', 'letoile', 'apteka_plus']);
 
 // =============================================================================
 // Helpers

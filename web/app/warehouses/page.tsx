@@ -769,6 +769,10 @@ function sortWarehousesByGroup<T extends { country?: string | null; code: string
     const pa = GROUP_PRIORITY[groupForWarehouse(a)];
     const pb = GROUP_PRIORITY[groupForWarehouse(b)];
     if (pa !== pb) return pa - pb;
+    // Saransk (SRN) is the primary main warehouse — always first within Russia.
+    const aMain = a.code.toUpperCase() === 'SRN' ? 0 : 1;
+    const bMain = b.code.toUpperCase() === 'SRN' ? 0 : 1;
+    if (aMain !== bMain) return aMain - bMain;
     return a.code.localeCompare(b.code);
   });
 }

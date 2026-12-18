@@ -51,11 +51,16 @@ export default function StockTransferModal({ warehouses, onClose, onDone }: Stoc
     if (!companyId && eligibleCompanies.length > 0) setCompanyId(eligibleCompanies[0].id);
   }, [eligibleCompanies, companyId]);
 
-  // When company changes, preselect from/to
+  // When company changes, preselect from/to (default main warehouse: Saransk 'srn')
   useEffect(() => {
     if (companyWarehouses.length >= 2) {
-      setFromId(companyWarehouses[0].id);
-      setToId(companyWarehouses[1].id);
+      const defaultFrom = companyWarehouses.find((w) => w.id === 'srn') ?? companyWarehouses[0];
+      const defaultTo =
+        companyWarehouses.find((w) => w.id === 'lbr' && w.id !== defaultFrom.id) ??
+        companyWarehouses.find((w) => w.id !== defaultFrom.id) ??
+        companyWarehouses[1];
+      setFromId(defaultFrom.id);
+      setToId(defaultTo.id);
     } else {
       setFromId('');
       setToId('');

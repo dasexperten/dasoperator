@@ -294,12 +294,12 @@ export default function NewOperationClient({ partnerSlug }: { partnerSlug: strin
     }).then((res) => {
       if (res.success && res.result) {
         setWarehousesFrom(res.result.warehouses);
-        // Hybrid auto-select: if exactly one warehouse, pre-fill the field.
+        // Hybrid auto-select: single warehouse, or default main warehouse (Saransk 'srn') when available.
         if (res.result.warehouses.length === 1) {
           setWarehouseFromId(res.result.warehouses[0]!.id);
         } else if (!res.result.warehouses.find((w) => w.id === warehouseFromId)) {
-          // Clear stale selection that doesn't match new context
-          setWarehouseFromId('');
+          const defaultSrn = res.result.warehouses.find((w) => w.id === 'srn');
+          setWarehouseFromId(defaultSrn ? defaultSrn.id : '');
         }
       }
     }).catch(() => setWarehousesFrom([]));
@@ -355,7 +355,8 @@ export default function NewOperationClient({ partnerSlug }: { partnerSlug: strin
       if (merged.length === 1) {
         setWarehouseToId(merged[0]!.id);
       } else if (!merged.find((w) => w.id === warehouseToId)) {
-        setWarehouseToId('');
+        const defaultSrn = merged.find((w) => w.id === 'srn');
+        setWarehouseToId(defaultSrn ? defaultSrn.id : '');
       }
     }).catch(() => setWarehousesTo([]));
     // eslint-disable-next-line react-hooks/exhaustive-deps

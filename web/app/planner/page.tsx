@@ -1787,8 +1787,11 @@ function CreateDraftModal({
     if (warehouseToOptions.length === 0) return;
     // Don't change if current selection is still valid
     if (warehouseToOptions.some(w => w.id === warehouseToId)) return;
-    // Pick first non-factory destination
-    const dest = warehouseToOptions.find(w => w.id !== warehouseFromId) ?? warehouseToOptions[0];
+    // Pick Saransk ('srn') by default when available, else first non-factory destination
+    const dest =
+      warehouseToOptions.find(w => w.id === 'srn' && w.id !== warehouseFromId) ??
+      warehouseToOptions.find(w => w.id !== warehouseFromId) ??
+      warehouseToOptions[0];
     setWarehouseToId(dest.id);
   }, [warehouseToOptions, warehouseFromId, warehouseToId]);
 

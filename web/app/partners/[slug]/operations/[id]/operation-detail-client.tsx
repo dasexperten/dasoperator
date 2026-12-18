@@ -483,6 +483,9 @@ export default function OperationDetailClient({
   /** id → code map for warehouses, used to detect factory warehouses
    * (GZH/YZH) so the Shipped button can disable itself. */
   const [warehouseCodes, setWarehouseCodes] = useState<Record<string, string>>({});
+  const [warehouseList, setWarehouseList] = useState<Array<{ id: string; code: string; name: string }>>([]);
+  const [srcBusy, setSrcBusy] = useState(false);
+  const [srcMsg, setSrcMsg] = useState<string | null>(null);
 
   useEffect(() => {
     const fetchAll = async () => {
@@ -499,10 +502,13 @@ export default function OperationDetailClient({
 
         if (whRes && whRes.success && whRes.result?.warehouses) {
           const map: Record<string, string> = {};
+          const list: Array<{ id: string; code: string; name: string }> = [];
           for (const w of whRes.result.warehouses) {
             if (w.id && w.code) map[w.id] = w.code;
+            if (w.id) list.push({ id: w.id, code: w.code ?? w.id, name: w.name ?? w.id });
           }
           setWarehouseCodes(map);
+          setWarehouseList(list);
         }
 
         if (partnerRes.success && partnerRes.result) setPartner(partnerRes.result);
@@ -897,10 +903,45 @@ export default function OperationDetailClient({
           </p>
         </div>
         <div>
-          <p style={{ fontSize: '14px' }}>Warehouse</p>
-          <p className="mt-1" style={{ fontSize: 'var(--fs-body-sm)', color: 'var(--fg-1)' }}>
-            {operation.warehouse_from_id ?? '—'}
+          <p style={{ fontSize: '14px' }}>
+            {operation.operation_type === 'purchase' || operation.operation_type === 'transfer' ? 'From' : 'Warehouse'}
           </p>
+          <select
+            className="mt-1"
+            value={operation.warehouse_from_id ?? ''}
+            disabled={srcBusy}
+            style={{ fontSize: 'var(--fs-body-sm)', color: 'var(--fg-1)', background: 'transparent', border: '1px solid var(--border-hairline)', borderRadius: 'var(--radius-sm)', maxWidth: '100%' }}
+            onChange={async (e) => {
+              const target = e.target.value;
+              if (!target || target === operation.warehouse_from_id) return;
+              setSrcBusy(true); setSrcMsg(null);
+              try {
+                const API_BASE = process.env.NEXT_PUBLIC_API_BASE || 'https://dasoperator-api.dasexperten.workers.dev';
+                const res = await fetch(`${API_BASE}/api/operations/${operationId}/warehouse-from`, {
+                  method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ warehouse_from_id: target }),
+                }).then((r) => r.json());
+                if (res?.success) {
+                  setOperation({ ...operation, warehouse_from_id: target });
+                  const moves = await getStockMovements({ source_ref_id: operationId, source: 'operation' });
+                  if (moves.success && moves.result) setMovements(moves.result.movements);
+                  setSrcMsg(res.result?.movements_written ? 'Stock movements moved' : null);
+                } else {
+                  setSrcMsg(res?.errors?.[0]?.message ?? 'Change failed');
+                }
+              } catch {
+                setSrcMsg('Change failed');
+              } finally {
+                setSrcBusy(false);
+              }
+            }}
+          >
+            {!operation.warehouse_from_id && <option value="">—</option>}
+            {warehouseList.map((w) => (
+              <option key={w.id} value={w.id}>{w.code} · {w.name}</option>
+            ))}
+          </select>
+          {srcMsg && <p className="mt-1" style={{ fontSize: '12px', color: 'var(--fg-3)' }}>{srcMsg}</p>}
         </div>
         <div>
           <p style={{ fontSize: '14px' }}>Currency</p>

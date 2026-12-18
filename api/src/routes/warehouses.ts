@@ -90,7 +90,7 @@ warehouses.get('/', async (c) => {
     }
   }
 
-  sql += ' ORDER BY code';
+  sql += " ORDER BY CASE WHEN id = 'srn' THEN 0 ELSE 1 END, code";
 
   const stmt = c.env.DB.prepare(sql);
   const result = binds.length > 0 ? await stmt.bind(...binds).all() : await stmt.all();

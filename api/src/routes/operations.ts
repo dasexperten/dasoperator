@@ -6,6 +6,7 @@ import { issueOperationReference } from '../lib/operation-reference';
 import { getRateToUsdNano, applyFxToAmount } from '../lib/fx-cbr';
 import { getRatesFor } from '../lib/fx-store';
 import { planDestinationChange, type ArrivalRow, type CorrectionSpec } from '../lib/warehouse-to-change';
+import { planSourceChange, type SourceMovementRow, type SourceCorrectionSpec } from '../lib/warehouse-from-change';
 import { vnRetailFilter } from '../lib/vn-retail-operations.mjs';
 
 const operations = new Hono<{ Bindings: Env }>();
@@ -1377,6 +1378,126 @@ operations.patch('/:id/warehouse-to', async (c) => {
     }]);
   }
   return ok(c, { id, warehouse_to_id: target, previous: op.warehouse_to_id, movements_written: specs.length });
+});
+
+// PATCH /:id/warehouse-from — change the source warehouse at any time (Owner 18.12.2026).
+// Before movements: only operations.warehouse_from_id changes. After reserves
+// (in_production) or outbound shipments (on_hand): a dated correction pair moves
+// the net effect from the old source warehouse to the new one (see lib/warehouse-from-change.ts).
+operations.patch('/:id/warehouse-from', async (c) => {
+  const id = c.req.param('id');
+  const body = await c.req.json().catch(() => null);
+  const schema = z.object({
+    warehouse_from_id: z.string().min(1),
+    reason: z.string().max(500).optional(),
+  });
+  const parsed = schema.safeParse(body);
+  if (!parsed.success) {
+    return fail(c, 400, parsed.error.errors.map((e) => ({
+      code: 'validation', message: e.message, path: e.path.join('.'),
+    })));
+  }
+  const op = await c.env.DB.prepare(
+    'SELECT id, operation_type, warehouse_from_id FROM operations WHERE id = ? AND deleted_at IS NULL'
+  ).bind(id).first<{ id: string; operation_type: string; warehouse_from_id: string | null }>();
+  if (!op) {
+    return fail(c, 404, [{ code: 'operation_not_found', message: `Operation ${id} not found` }]);
+  }
+  const target = parsed.data.warehouse_from_id;
+  const wh = await c.env.DB.prepare('SELECT id FROM warehouses WHERE id = ? AND deleted_at IS NULL').bind(target).first();
+  if (!wh) {
+    return fail(c, 404, [{ code: 'warehouse_not_found', message: `Warehouse ${target} does not exist` }]);
+  }
+  if (op.warehouse_from_id === target) {
+    return ok(c, { id, warehouse_from_id: target, movements_written: 0, unchanged: true });
+  }
+
+  const now = Math.floor(Date.now() / 1000);
+  const stmts: D1PreparedStatement[] = [];
+  let specs: SourceCorrectionSpec[] = [];
+
+  if (op.warehouse_from_id) {
+    const movs = await c.env.DB.prepare(`
+      SELECT product_id, movement_type, stock_state, quantity, performed_at
+      FROM stock_movements
+      WHERE source_ref_id = ? AND warehouse_id = ?
+        AND stock_state IN ('on_hand', 'in_production')
+    `).bind(id, op.warehouse_from_id).all<SourceMovementRow>();
+    const rows = movs.results ?? [];
+    if (rows.length > 0) {
+      const newOnHand: Record<string, number> = {};
+      for (const pid of new Set(rows.filter((r) => r.stock_state === 'on_hand').map((r) => r.product_id))) {
+        const s = await c.env.DB.prepare(
+          "SELECT on_hand FROM stocks WHERE warehouse_id = ? AND product_id = ? AND stock_state = 'on_hand'"
+        ).bind(target, pid).first<{ on_hand: number }>();
+        newOnHand[pid] = s?.on_hand ?? 0;
+      }
+      const plan = planSourceChange({
+        fromWarehouseId: op.warehouse_from_id,
+        toWarehouseId: target,
+        movements: rows,
+        newOnHand,
+      });
+      if (plan.shortages.length > 0) {
+        return fail(c, 422, [{
+          code: 'insufficient_stock',
+          message: `Insufficient stock at ${target} to move already-shipped outbound quantities`,
+          details: { shortages: plan.shortages },
+        }]);
+      }
+      specs = plan.specs;
+    }
+  }
+
+  const note = `Source ${op.warehouse_from_id ?? '—'} → ${target}${parsed.data.reason ? `: ${parsed.data.reason}` : ''}`;
+  // Track running balances per (warehouse, product, stock_state) in case multiple specs hit the same key.
+  const runningBal = new Map<string, number>();
+  for (const spec of specs) {
+    const key = `${spec.warehouseId}::${spec.productId}::${spec.stockState}`;
+    let curBal = runningBal.get(key);
+    if (curBal === undefined) {
+      const stock = await getOrCreateStockWithState(c.env.DB, spec.warehouseId, spec.productId, spec.stockState, now);
+      curBal = stock.on_hand;
+    }
+    const balanceAfter = curBal + spec.qty;
+    runningBal.set(key, balanceAfter);
+    stmts.push(c.env.DB.prepare(`
+      INSERT INTO stock_movements
+        (id, warehouse_id, product_id, movement_type, quantity, source,
+         source_ref_type, source_ref_id, reason, notes, performed_by,
+         performed_at, balance_after, stock_state, created_at)
+      VALUES (?, ?, ?, ?, ?, 'operation', 'operation', ?, ?, ?, 'manual', ?, ?, ?, ?)
+    `).bind(
+      `mov_${crypto.randomUUID()}`,
+      spec.warehouseId,
+      spec.productId,
+      spec.movementType,
+      spec.qty,
+      id,
+      spec.reason,
+      note,
+      spec.performedAt,
+      balanceAfter,
+      spec.stockState,
+      now
+    ));
+    stmts.push(c.env.DB.prepare(
+      'UPDATE stocks SET on_hand = ?, last_movement_at = ?, updated_at = ? WHERE warehouse_id = ? AND product_id = ? AND stock_state = ?'
+    ).bind(balanceAfter, now, now, spec.warehouseId, spec.productId, spec.stockState));
+  }
+  stmts.push(c.env.DB.prepare(
+    "UPDATE operations SET warehouse_from_id = ?, notes = COALESCE(notes, '') || ?, updated_at = ? WHERE id = ?"
+  ).bind(target, `\n[${new Date(now * 1000).toISOString().slice(0, 10)}] ${note}`, now, id));
+
+  try {
+    await c.env.DB.batch(stmts);
+  } catch (err) {
+    return fail(c, 500, [{
+      code: 'update_failed', message: 'Failed to change source warehouse',
+      details: { error: err instanceof Error ? err.message : String(err) },
+    }]);
+  }
+  return ok(c, { id, warehouse_from_id: target, previous: op.warehouse_from_id, movements_written: specs.length });
 });
 
 // PATCH /:id/gtd — set or update the customs declaration number on a purchase.

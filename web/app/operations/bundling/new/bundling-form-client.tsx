@@ -38,11 +38,13 @@ const SKU_PAIRS: SkuPair[] = [
 ];
 
 const BUNDLING_WAREHOUSES = [
+  { id: 'srn', label: 'SRN — Саранск' },
   { id: 'lbr', label: 'LBR — Люберцы' },
   { id: 'flp', label: 'FLP — FlyPost' },
 ];
 
 const COMPANY_MAP: Record<string, string> = {
+  'srn': 'dee',
   'lbr': 'dee',
   'flp': 'dee',
 };
@@ -67,7 +69,7 @@ type RowInput = { side: 'from' | 'to'; value: number } | null;
 
 export default function BundlingFormClient() {
   const router = useRouter();
-  const [warehouseId, setWarehouseId] = useState('lbr');
+  const [warehouseId, setWarehouseId] = useState('srn');
   const [stocks, setStocks] = useState<Record<string, number>>({});
   const [loadingStocks, setLoadingStocks] = useState(false);
 

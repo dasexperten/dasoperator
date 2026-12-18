@@ -144,7 +144,7 @@ route.post('/tariffs', async (c) => {
 route.get('/shipments', async (c) => {
   const limit = Math.min(Math.max(Number(c.req.query('limit') || 50), 1), 200);
   const res = await c.env.DB.prepare(
-    `SELECT s.*, p.name AS partner_name
+    `SELECT s.*, p.trade_name AS partner_name
      FROM cdek_shipments s
      LEFT JOIN partners p ON p.id = s.partner_id
      ORDER BY s.created_at DESC

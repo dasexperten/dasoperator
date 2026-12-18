@@ -99,6 +99,8 @@ interface OpThread { key: string; head: Operation; rest: Operation[] }
 function threadKey(op: Operation): string {
   // Every Vietnam marketplace invoice is visible as its own ordinary operation.
   if (op.vn_einvoice_document_id) return `vn:${op.id}`;
+  // Purchases are never folded by supplier — each is its own line (Owner 2026-12-18).
+  if (op.operation_type === 'purchase') return `op:${op.id}`;
   if ((op as { is_batch?: boolean }).is_batch === true) {
     const mp = (op as { marketplace?: 'OZN' | 'WB' }).marketplace;
     return mp === 'WB' ? 'mp:wb' : mp === 'OZN' ? 'mp:ozon' : 'mp:batch';
@@ -737,7 +739,14 @@ export default function OperationsPage() {
   const threads = useMemo(() => {
     const byKey = new Map<string, OpThread>();
     const order: OpThread[] = [];
-    for (const op of filtered) {
+    // Purchases tab: flat list by operation date, newest first (Owner 2026-12-18).
+    // The API orders by created_at, which is not the document date.
+    const list = typeFilter === 'purchase'
+      ? [...filtered].sort((a, b) =>
+          (b.operation_date ?? 0) - (a.operation_date ?? 0) ||
+          (b.created_at ?? 0) - (a.created_at ?? 0))
+      : filtered;
+    for (const op of list) {
       const key = threadKey(op);
       const t = byKey.get(key);
       if (t) {
@@ -749,7 +758,7 @@ export default function OperationsPage() {
       }
     }
     return order;
-  }, [filtered]);
+  }, [filtered, typeFilter]);
 
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
 

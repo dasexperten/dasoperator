@@ -1,8 +1,9 @@
 'use client';
 
 import { useEffect, useState, useCallback } from 'react';
-import { Truck, Calculator, RefreshCw, FileText, Barcode, Trash2, PhoneCall, CheckCircle2, AlertCircle, Search } from 'lucide-react';
-import { apiGet, apiPost } from '@/lib/api';
+import Link from 'next/link';
+import { Truck, Calculator, RefreshCw, FileText, Barcode, Trash2, PhoneCall, CheckCircle2, AlertCircle, Search, ArrowLeft } from 'lucide-react';
+import { apiGet, apiPost, getOperation, getPartner } from '@/lib/api';
 import { getToken } from '@/lib/auth';
 
 const API_BASE = 'https://dasoperator-api.dasexperten.workers.dev';
@@ -97,6 +98,9 @@ export default function CdekB2BPage() {
   const [selectedTariff, setSelectedTariff] = useState<CdekTariff | null>(null);
 
   // Destination & recipient
+  const [linkedOperationId, setLinkedOperationId] = useState<string | null>(null);
+  const [linkedOperationLabel, setLinkedOperationLabel] = useState<string | null>(null);
+  const [linkedPartnerId, setLinkedPartnerId] = useState<string | null>(null);
   const [points, setPoints] = useState<CdekPoint[]>([]);
   const [deliveryPoint, setDeliveryPoint] = useState('');
   const [toAddress, setToAddress] = useState('');
@@ -126,6 +130,55 @@ export default function CdekB2BPage() {
   useEffect(() => {
     loadData();
   }, [loadData]);
+
+  // Auto-fill from /cdek?operation_id=... (opened via «Отправить через СДЭК» in an Operation card)
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const opId = new URLSearchParams(window.location.search).get('operation_id')?.trim();
+    if (!opId) return;
+    setLinkedOperationId(opId);
+    (async () => {
+      try {
+        const opRes = await getOperation(opId);
+        if (!opRes.success || !opRes.result) return;
+        const { operation, line_items } = opRes.result;
+        const opLabel = operation.reference || operation.id;
+        setLinkedOperationLabel(opLabel);
+        const totalUnits = (line_items || []).reduce((sum, li) => sum + Number(li.quantity || 0), 0);
+        if (totalUnits > 0) {
+          setBoxesCount(Math.max(1, Math.ceil(totalUnits / 72)));
+        }
+        const partnerId = operation.partner_id;
+        if (partnerId) {
+          setLinkedPartnerId(partnerId);
+          const pRes = await getPartner(partnerId);
+          if (pRes.success && pRes.result) {
+            const p = pRes.result as unknown as Record<string, string | null | undefined>;
+            const company = p.legal_name || p.trade_name || '';
+            setRecipientCompany(company);
+            setRecipientName(p.contact_person || p.trade_name || '');
+            const addr = p.address || p.registered_address_local || '';
+            if (addr) setToAddress(addr);
+            const contractNote = p.contract_no ? ` · Дог. ${p.contract_no}` : '';
+            setComment(`Операция ${opLabel}${contractNote}`);
+            const cityName = (p.city || '').trim();
+            if (cityName.length >= 2) {
+              setCityQuery(cityName);
+              const cRes = await apiGet<{ cities: CdekCity[] }>(`/api/cdek/cities?q=${encodeURIComponent(cityName)}`);
+              if (cRes.success && cRes.result && cRes.result.cities.length > 0) {
+                setCities(cRes.result.cities);
+                setToCity(cRes.result.cities[0]!);
+              }
+            }
+          }
+        } else {
+          setComment(`Операция ${opLabel}`);
+        }
+      } catch {
+        // Non-fatal: user can still fill manually
+      }
+    })();
+  }, []);
 
   async function handleSearchCities() {
     if (cityQuery.trim().length < 2) return;
@@ -203,6 +256,8 @@ export default function CdekB2BPage() {
         order_type: orderType,
         tariff_code: selectedTariff.tariff_code,
         tariff_name: selectedTariff.tariff_name,
+        partner_id: linkedPartnerId,
+        operation_id: linkedOperationId,
         from_warehouse_id: 'srn',
         from_city_code: 417,
         from_address: fromAddress.trim(),
@@ -306,6 +361,17 @@ export default function CdekB2BPage() {
         )}
       </div>
 
+      {linkedOperationId && (
+        <div className="p-3 rounded-md bg-blue-500/10 border border-blue-500/30 text-sm flex flex-wrap items-center justify-between gap-2">
+          <div>
+            Автозаполнение из операции <b>{linkedOperationLabel || linkedOperationId}</b>
+            {recipientCompany ? <> · Контрагент: <b>{recipientCompany}</b></> : null}
+          </div>
+          <Link href={`/operations/${encodeURIComponent(linkedOperationId)}`} className="inline-flex items-center gap-1 text-xs underline font-medium">
+            <ArrowLeft className="w-3.5 h-3.5" /> Вернуться в операцию
+          </Link>
+        </div>
+      )}
       {error && (
         <div className="p-3 rounded-md bg-red-500/10 border border-red-500/30 text-red-600 text-sm">{error}</div>
       )}

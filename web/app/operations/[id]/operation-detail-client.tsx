@@ -2,8 +2,9 @@
 
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { Loader2, Plus, Trash2, Check, X, AlertTriangle } from 'lucide-react';
+import { Loader2, Plus, Trash2, Check, X, AlertTriangle, Truck } from 'lucide-react';
 import {
+  apiGet,
   getOperation,
   getPartner,
   getPayments,
@@ -118,6 +119,17 @@ export default function OperationDetailClient({
   const [payments, setPayments] = useState<Payment[]>([]);
   const [stockMovements, setStockMovements] = useState<StockMovement[]>([]);
   const [documents, setDocuments] = useState<OperationDocument[]>([]);
+  const [cdekShipments, setCdekShipments] = useState<Array<{
+    id: string;
+    cdek_number: string | null;
+    cdek_uuid: string | null;
+    status_code: string;
+    status_name: string | null;
+    delivery_sum_rub: number | null;
+    vat_rate: number;
+    packages_count: number;
+    to_city_name: string | null;
+  }>>([]);
   const [attachments, setAttachments] = useState<Array<{
     id: string; direction: string; kind: string;
     doc_number: string | null; doc_date: number | null;
@@ -189,6 +201,9 @@ export default function OperationDetailClient({
             const partnerRes = await getPartner(partnerId);
             if (partnerRes.success && partnerRes.result) setPartner(partnerRes.result);
           }
+          apiGet<{ shipments: typeof cdekShipments }>(`/api/cdek/shipments?operation_id=${encodeURIComponent(operationId)}`)
+            .then((r) => { if (r.success && r.result) setCdekShipments(r.result.shipments); })
+            .catch(() => {});
         } else {
           setError(opRes.errors?.[0]?.message ?? 'Operation not found');
         }
@@ -404,6 +419,56 @@ export default function OperationDetailClient({
       <div className="dx-ribbon-rule" />
 
       {/* QUICK ACTIONS ============================================ */}
+      {operation.status !== 'cancelled' && (
+        <div
+          className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 rounded-lg border"
+          style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-subtle)' }}
+        >
+          <div className="flex flex-wrap items-center gap-3 text-sm">
+            <span className="inline-flex items-center gap-1.5 font-medium" style={{ color: 'var(--fg-1)' }}>
+              <Truck className="w-4 h-4" />
+              СДЭК B2B (IM-CHEL70-595 · НДС 5%)
+            </span>
+            {cdekShipments.length > 0 && (
+              <div className="flex flex-wrap items-center gap-2">
+                {cdekShipments.map((s) => (
+                  <span
+                    key={s.id}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs border"
+                    style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface)' }}
+                  >
+                    {s.cdek_number ? (
+                      <a
+                        href={`https://www.cdek.ru/ru/tracking?order_id=${encodeURIComponent(s.cdek_number)}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="font-mono underline"
+                        style={{ color: 'var(--status-info)' }}
+                      >
+                        {s.cdek_number}
+                      </a>
+                    ) : (
+                      <span className="font-mono">{s.cdek_uuid?.slice(0, 8) || s.id}</span>
+                    )}
+                    <span>· {s.status_name || s.status_code}</span>
+                    {s.delivery_sum_rub != null && (
+                      <span>· {Math.round(s.delivery_sum_rub * (1 + (s.vat_rate || 5) / 100)).toLocaleString('ru-RU')} ₽ с НДС</span>
+                    )}
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+          <Link
+            href={`/cdek?operation_id=${encodeURIComponent(operationId)}`}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold text-white transition-opacity hover:opacity-90"
+            style={{ backgroundColor: '#1a8b4c' }}
+          >
+            <Truck className="w-3.5 h-3.5" />
+            Отправить через СДЭК
+          </Link>
+        </div>
+      )}
       {!managedVietnamInvoice && <DocumentActionBar
         operationId={operationId}
         operationStatus={operation.status}

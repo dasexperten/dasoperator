@@ -140,16 +140,26 @@ route.post('/tariffs', async (c) => {
   });
 });
 
-// GET /api/cdek/shipments — list B2B shipments from D1
+// GET /api/cdek/shipments — list B2B shipments from D1 (optional ?operation_id= filter)
 route.get('/shipments', async (c) => {
   const limit = Math.min(Math.max(Number(c.req.query('limit') || 50), 1), 200);
-  const res = await c.env.DB.prepare(
-    `SELECT s.*, p.trade_name AS partner_name
-     FROM cdek_shipments s
-     LEFT JOIN partners p ON p.id = s.partner_id
-     ORDER BY s.created_at DESC
-     LIMIT ?1`
-  ).bind(limit).all();
+  const opId = (c.req.query('operation_id') || '').trim();
+  const res = opId
+    ? await c.env.DB.prepare(
+        `SELECT s.*, p.trade_name AS partner_name
+         FROM cdek_shipments s
+         LEFT JOIN partners p ON p.id = s.partner_id
+         WHERE s.operation_id = ?1
+         ORDER BY s.created_at DESC
+         LIMIT ?2`
+      ).bind(opId, limit).all()
+    : await c.env.DB.prepare(
+        `SELECT s.*, p.trade_name AS partner_name
+         FROM cdek_shipments s
+         LEFT JOIN partners p ON p.id = s.partner_id
+         ORDER BY s.created_at DESC
+         LIMIT ?1`
+      ).bind(limit).all();
   return ok(c, { shipments: res.results ?? [] });
 });
 

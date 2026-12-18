@@ -31,6 +31,7 @@ import { operationTotals, operationSettlement } from '@/lib/operation-finance';
 import Breadcrumb from '@/components/layout/breadcrumb';
 import DocumentActionBar from '@/components/operations/document-action-bar';
 import VietnamInvoicePanel from '@/components/operations/vietnam-invoice-panel';
+import CdekShipmentModal, { CDEK_BUYER_IDS } from '@/components/operations/cdek-shipment-modal';
 
 // =============================================================================
 // Helpers
@@ -119,6 +120,7 @@ export default function OperationDetailClient({
   const [payments, setPayments] = useState<Payment[]>([]);
   const [stockMovements, setStockMovements] = useState<StockMovement[]>([]);
   const [documents, setDocuments] = useState<OperationDocument[]>([]);
+  const [cdekModalOpen, setCdekModalOpen] = useState(false);
   const [cdekShipments, setCdekShipments] = useState<Array<{
     id: string;
     cdek_number: string | null;
@@ -419,7 +421,10 @@ export default function OperationDetailClient({
       <div className="dx-ribbon-rule" />
 
       {/* QUICK ACTIONS ============================================ */}
-      {operation.status !== 'cancelled' && (
+      {operation.status !== 'cancelled' &&
+        operation.operation_type !== 'purchase' &&
+        operation.partner_id &&
+        CDEK_BUYER_IDS.has(operation.partner_id) && (
         <div
           className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 rounded-lg border"
           style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-subtle)' }}
@@ -459,14 +464,27 @@ export default function OperationDetailClient({
               </div>
             )}
           </div>
-          <Link
-            href={`/cdek?operation_id=${encodeURIComponent(operationId)}`}
+          <button
+            type="button"
+            onClick={() => setCdekModalOpen(true)}
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold text-white transition-opacity hover:opacity-90"
             style={{ backgroundColor: '#1a8b4c' }}
           >
             <Truck className="w-3.5 h-3.5" />
             Отправить через СДЭК
-          </Link>
+          </button>
+          <CdekShipmentModal
+            open={cdekModalOpen}
+            onClose={() => setCdekModalOpen(false)}
+            operation={operation}
+            lineItems={lineItems}
+            partner={partner}
+            onCreated={() => {
+              apiGet<{ shipments: typeof cdekShipments }>(`/api/cdek/shipments?operation_id=${encodeURIComponent(operationId)}`)
+                .then((r) => { if (r.success && r.result) setCdekShipments(r.result.shipments); })
+                .catch(() => {});
+            }}
+          />
         </div>
       )}
       {!managedVietnamInvoice && <DocumentActionBar

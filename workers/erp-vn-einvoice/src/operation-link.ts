@@ -1,4 +1,5 @@
 import {
+  ANONYMOUS_CONSUMER_NAME,
   normalizeOrder,
   fiscalLines,
   fiscalTotals,
@@ -100,7 +101,13 @@ export async function linkManualOperation(
         .bind(order.buyer.tax_code)
         .first<{ id: string }>()
     : null;
-  const partnerId = partner?.id || `vn_buyer_${order.buyer.tax_code || row.id}`;
+  const isAnonymousRetail =
+    !order.buyer.tax_code &&
+    order.buyer.kind === "consumer" &&
+    order.buyer.name === ANONYMOUS_CONSUMER_NAME;
+  const partnerId = isAnonymousRetail
+    ? "vn_buyer_retail_consumer"
+    : partner?.id || `vn_buyer_${order.buyer.tax_code || row.id}`;
   for (const line of lines) {
     const found = await env.DB.prepare(
       "SELECT id FROM products WHERE id=? AND deleted_at IS NULL",
@@ -118,7 +125,7 @@ export async function linkManualOperation(
   if (!partner)
     statements.push(
       env.DB.prepare(
-        `INSERT INTO partners(id,trade_name,legal_name,country,tax_id,address,registered_address_local,currency,partner_type,kind,status,created_at,updated_at,notes) VALUES(?,?,?,?,?,?,?,'VND','buyer','buyer','active',?,?,?) ON CONFLICT(id) DO NOTHING`,
+        `INSERT INTO partners(id,trade_name,legal_name,country,tax_id,address,registered_address_local,currency,partner_type,kind,status,is_technical,created_at,updated_at,notes) VALUES(?,?,?,?,?,?,?,'VND','buyer','buyer','active',?,?,?,?) ON CONFLICT(id) DO NOTHING`,
       ).bind(
         partnerId,
         order.buyer.name,
@@ -127,9 +134,12 @@ export async function linkManualOperation(
         order.buyer.tax_code ?? null,
         order.buyer.address,
         order.buyer.address,
+        isAnonymousRetail ? 1 : 0,
         timestamp,
         timestamp,
-        `Source ${order.channel} order ${order.source_order_id}`,
+        isAnonymousRetail
+          ? "Shared technical partner for anonymous Vietnam B2C marketplace e-invoices"
+          : `Source ${order.channel} order ${order.source_order_id}`,
       ),
     );
   statements.push(

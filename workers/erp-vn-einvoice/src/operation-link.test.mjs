@@ -20,7 +20,7 @@ function fixture() {
  CREATE TABLE companies(id TEXT PRIMARY KEY); INSERT INTO companies VALUES('dasean');
  CREATE TABLE manufacturers(id TEXT PRIMARY KEY); CREATE TABLE warehouses(id TEXT PRIMARY KEY);
  CREATE TABLE price_types(id TEXT PRIMARY KEY); CREATE TABLE contracts(id TEXT PRIMARY KEY); CREATE TABLE operation_batches(id TEXT PRIMARY KEY);
- CREATE TABLE partners(id TEXT PRIMARY KEY,trade_name TEXT,legal_name TEXT,country TEXT,tax_id TEXT,address TEXT,registered_address_local TEXT,currency TEXT,partner_type TEXT,kind TEXT,status TEXT,created_at INTEGER,updated_at INTEGER,notes TEXT,deleted_at INTEGER);
+ CREATE TABLE partners(id TEXT PRIMARY KEY,trade_name TEXT,legal_name TEXT,country TEXT,tax_id TEXT,address TEXT,registered_address_local TEXT,currency TEXT,partner_type TEXT,kind TEXT,status TEXT,is_technical INTEGER DEFAULT 0,created_at INTEGER,updated_at INTEGER,notes TEXT,deleted_at INTEGER);
  CREATE TABLE products(id TEXT PRIMARY KEY,deleted_at INTEGER); INSERT INTO products VALUES('de203',NULL),('de210',NULL);`);
  const opDDL=migration('0043_operation_type_service_tax.sql').match(/CREATE TABLE "operations_new" \([\s\S]*?\n\);/)[0].replace('"operations_new"','operations');sql.exec(opDDL);
  sql.exec(`CREATE TABLE line_items(id TEXT PRIMARY KEY,operation_id TEXT REFERENCES operations(id) ON DELETE CASCADE,product_id TEXT REFERENCES products(id),item_description TEXT,qty INTEGER,unit_price INTEGER,unit_price_after_disc INTEGER,line_amount INTEGER,currency TEXT,created_at INTEGER,updated_at INTEGER);

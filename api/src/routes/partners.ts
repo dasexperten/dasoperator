@@ -63,6 +63,7 @@ partners.get('/', async (c) => {
   //   ?include=balance   → bundle bulk net-balance into the same response,
   //                        eliminating the second round-trip + its CORS preflight
   const compact = c.req.query('compact') === '1';
+  const includeTechnical = c.req.query('include_technical') === '1';
   const includeBalance = c.req.query('include') === 'balance';
 
   const columns = compact
@@ -103,6 +104,7 @@ partners.get('/', async (c) => {
         AND contract_no NOT LIKE 'NO-CONTRACT-%'
     ) ct ON ct.partner_id = p.id AND ct.rn = 1
     WHERE p.deleted_at IS NULL
+      ${includeTechnical ? '' : 'AND COALESCE(p.is_technical, 0) = 0'}
     ORDER BY p.trade_name
   `;
 

@@ -655,6 +655,31 @@ export async function handleScheduled(
       }
     }
 
+    // Every 3 hours at :00 UTC (8x/day) — sync Ozon FBO supplies & auto-deduct (>= 2026-12-18)
+    // by drop-off point (Saransk -> SRN, Lyubertsy -> LBR) on ACCEPTED_AT_SUPPLY_WAREHOUSE+.
+    if (nowUtc.getUTCHours() % 3 === 0 && nowUtc.getUTCMinutes() < 15) {
+      try {
+        const { syncOzonFboSupplies } = await import('./routes/ozon-fbo-supplies');
+        const ozRes = await syncOzonFboSupplies(env, 25);
+        console.log(`[cron:ozon-fbo-supplies] ${JSON.stringify(ozRes)}`);
+      } catch (e) {
+        recordFailure(e);
+        console.error('[cron:ozon-fbo-supplies] failed:', e);
+      }
+    }
+
+    // Every 3 hours at :15 UTC (8x/day) — auto-deduct scanned WB FBS supplies (>= 2026-12-18) from LBR.
+    if (nowUtc.getUTCHours() % 3 === 0 && nowUtc.getUTCMinutes() >= 15 && nowUtc.getUTCMinutes() < 30) {
+      try {
+        const { syncWbFbsShipments } = await import('./routes/wb-fbs-supplies');
+        const wbRes = await syncWbFbsShipments(env);
+        console.log(`[cron:wb-fbs-supplies] ${JSON.stringify(wbRes)}`);
+      } catch (e) {
+        recordFailure(e);
+        console.error('[cron:wb-fbs-supplies] failed:', e);
+      }
+    }
+
     // The model-free steps of this slot run in their own erp-* workers (api/src/cron-steps.ts):
     // promo refill, marketplace pull, mail index, .ru track, .ru orders, loyalty keys.
     // The RetailCRM export finished (crm_sync_state retailcrm:orders_page = done) and was removed.

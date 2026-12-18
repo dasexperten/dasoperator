@@ -2375,8 +2375,8 @@ operations.post('/:id/line-items', async (c) => {
   }
 
   const op = await c.env.DB.prepare(
-    'SELECT id, status FROM operations WHERE id = ?'
-  ).bind(opId).first<{ id: string; status: string }>();
+    'SELECT id, status, currency, fx_rate_to_usd FROM operations WHERE id = ?'
+  ).bind(opId).first<{ id: string; status: string; currency: string | null; fx_rate_to_usd: number | null }>();
 
   if (!op) {
     return fail(c, 404, [{ code: 'op_not_found', message: 'Operation not found' }]);
@@ -2388,27 +2388,37 @@ operations.post('/:id/line-items', async (c) => {
 
   const now = Math.floor(Date.now() / 1000);
   const newId = `li_${crypto.randomUUID()}`;
+  const discountPct = body.discount_pct ?? 0;
+  const unitPriceAfterDisc = Math.round(body.unit_price * (100 - discountPct) / 100 * 1000) / 1000;
+  const lineAmount = Math.round(body.qty * unitPriceAfterDisc * 100) / 100;
+  const currency = op.currency || 'USD';
+  const lineUsdEquiv = op.fx_rate_to_usd
+    ? Math.round(lineAmount * op.fx_rate_to_usd * 100) / 100
+    : currency === 'USD'
+      ? lineAmount
+      : null;
 
   const stmts: D1PreparedStatement[] = [
     c.env.DB.prepare(`
       INSERT INTO line_items
-        (id, operation_id, product_id, qty, unit_price, discount_pct, cartons, inner_boxes, item_description, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        (id, operation_id, product_id, qty, unit_price, discount_pct, unit_price_after_disc, line_amount, currency, line_usd_equiv, cartons, inner_boxes, item_description, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).bind(
       newId, opId, body.product_id, body.qty, body.unit_price,
-      body.discount_pct ?? 0, body.cartons ?? 0, body.inner_boxes ?? 0,
+      discountPct, unitPriceAfterDisc, lineAmount, currency, lineUsdEquiv,
+      body.cartons ?? 0, body.inner_boxes ?? 0,
       body.item_description ?? null, now, now
     ),
   ];
 
-  // Recompute total
+  // Recompute total (INSERT runs first in batch, so SUM(line_amount) already includes the new row)
   stmts.push(
     c.env.DB.prepare(`
       UPDATE operations SET
-        total_amount = COALESCE((SELECT SUM(qty * unit_price) FROM line_items WHERE operation_id = ?), 0) + ?,
+        total_amount = COALESCE((SELECT SUM(line_amount) FROM line_items WHERE operation_id = ?), 0),
         updated_at = ?
       WHERE id = ?
-    `).bind(opId, body.qty * body.unit_price, now, opId)
+    `).bind(opId, now, opId)
   );
 
   // Mark docs cancelled if op was already issued+
@@ -2479,7 +2489,7 @@ operations.delete('/api/line-items/:id', async (c) => {
     c.env.DB.prepare('DELETE FROM line_items WHERE id = ?').bind(id),
     c.env.DB.prepare(`
       UPDATE operations SET
-        total_amount = COALESCE((SELECT SUM(qty * unit_price) FROM line_items WHERE operation_id = ? AND id != ?), 0),
+        total_amount = COALESCE((SELECT SUM(line_amount) FROM line_items WHERE operation_id = ? AND id != ?), 0),
         updated_at = ?
       WHERE id = ?
     `).bind(op.id, id, now, op.id),

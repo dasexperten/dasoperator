@@ -1,6 +1,6 @@
 import { repairOperationLinks } from "./operation-link";
 import { manualRoutes, runManual } from './manual-workflow';
-import { bridgeRoutes, scheduledBridgeRun, submitLimit } from './marketplace-bridge';
+import { bridgeRoutes, scheduledBridgeRun, scheduledTikTokBridgeRun, submitLimit } from './marketplace-bridge';
 import { matchedInvoice, invoiceStage } from './manual-order';
 // @ts-expect-error Cloudflare runtime API documented for current compatibility date
 import { createHash } from 'node:crypto';
@@ -491,6 +491,11 @@ async function queueRun(env: Env, dry: boolean): Promise<{ rows: number; note: s
   const bridgeNote = 'processed' in bridge ? `bridge=${bridge.processed}`
     : 'error' in bridge ? `bridge=error:${bridge.error}`
     : `bridge=${'reason' in bridge ? bridge.reason : 'unknown'}`;
+  // Independent hourly TikTok Shop auto-issuance (synced via erp-tiktok-shop API).
+  const ttBridge = await scheduledTikTokBridgeRun(env as Parameters<typeof scheduledTikTokBridgeRun>[0]);
+  const ttNote = 'processed' in ttBridge ? `tiktok=${ttBridge.processed}`
+    : 'error' in ttBridge ? `tiktok=error:${ttBridge.error}`
+    : `tiktok=${'reason' in ttBridge ? ttBridge.reason : 'unknown'}`;
   if (!ready.ready || !ready.config) {
     const now = Math.floor(Date.now() / 1000);
     await env.DB.prepare(
@@ -498,7 +503,7 @@ async function queueRun(env: Env, dry: boolean): Promise<{ rows: number; note: s
           SET state='blocked_config', provider_message=?, next_attempt_at=NULL, updated_at=?
         WHERE workflow='xml' AND state IN ('received','checking','submitting','verify_pending','blocked_config')`,
     ).bind(ready.blockers.join(','), now).run();
-    return { rows: manualHandled, note: `manual=${manualHandled} · ${bridgeNote} · legacy blocked · ${ready.blockers.join(',')}` };
+    return { rows: manualHandled, note: `manual=${manualHandled} · ${bridgeNote} · ${ttNote} · legacy blocked · ${ready.blockers.join(',')}` };
   }
   const now = Math.floor(Date.now() / 1000);
   const rows = await env.DB.prepare(
@@ -514,7 +519,8 @@ async function queueRun(env: Env, dry: boolean): Promise<{ rows: number; note: s
     await processDocument(env, row, ready.config);
     handled++;
   }
-  return { rows: handled + manualHandled, note: `ready · xml=${handled} · manual=${manualHandled} · ${bridgeNote}` };
+  const ttCount = 'processed' in ttBridge ? (ttBridge.processed ?? 0) : 0;
+  return { rows: handled + manualHandled + ttCount, note: `ready · xml=${handled} · manual=${manualHandled} · ${bridgeNote} · ${ttNote}` };
 }
 
 async function health(env: Env): Promise<Response> {

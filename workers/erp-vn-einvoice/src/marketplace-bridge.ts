@@ -971,6 +971,22 @@ export async function scheduledBridgeRun(env: BridgeEnv & ManualEnv) {
   return { ran: true, load: load.key, ...result };
 }
 
+// Independent TikTok Shop hourly auto-issuance (Owner 2026-12-18):
+// TikTok orders + payment_json sync via erp-tiktok-shop API (not erp-order-vn),
+// so ready TikTok orders are issued directly on each hourly tick (capped at 3
+// per tick to stay well inside Worker wall-clock limits).
+export const TIKTOK_CRON_BATCH = 3;
+export async function scheduledTikTokBridgeRun(env: BridgeEnv & ManualEnv) {
+  if (!bridgeConfig(env).submitEnabled) return { ran: false, reason: "gate_off" };
+  try {
+    const res = await submitRun(env, TIKTOK_CRON_BATCH, { channel: "tiktok" });
+    if (!res.ok) return { ran: false, error: res.error };
+    return { ran: res.processed > 0, processed: res.processed };
+  } catch (e) {
+    return { ran: false, error: e instanceof Error ? e.message.slice(0, 300) : "tiktok_submit_failed" };
+  }
+}
+
 // Owner button (2 Dec 2026): right after a completed owner-pressed load the
 // Mac transport issues that load's invoices now, in small batches so no HTTP
 // call is cut off (one call issuing ~15 was cut at ~8). It takes the same

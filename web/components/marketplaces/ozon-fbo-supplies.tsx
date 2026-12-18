@@ -144,7 +144,7 @@ export default function OzonFboSuppliesBoard() {
             Отгрузки в Ozon (FBO)
           </h2>
           <p className="mt-1" style={{ fontSize: '13px', color: 'var(--fg-2)' }}>
-            Поставки с {cutoffDate} списываются со склада автоматически (по умолчанию SRN · Саранск). Более ранние — история без повторного списания.
+            При статусе ACCEPTED_AT_SUPPLY_WAREHOUSE (с {cutoffDate}) товар списывается автоматически по точке сдачи: ПВЗ Саранск → SRN, ПВЗ Люберцы → LBR. Более ранние — история без повторного списания.
           </p>
         </div>
         <div className="flex items-center gap-3">
@@ -198,7 +198,7 @@ export default function OzonFboSuppliesBoard() {
               <tr style={{ borderBottom: '1px solid var(--border-hairline)', color: 'var(--fg-2)', textAlign: 'left' }}>
                 <th className="p-3">Дата</th>
                 <th className="p-3">Заявка Ozon</th>
-                <th className="p-3">Склад Ozon</th>
+                <th className="p-3">Точка сдачи → Склад Ozon</th>
                 <th className="p-3">Состав (SKU × шт.)</th>
                 <th className="p-3 text-right">Всего</th>
                 <th className="p-3">Статус Ozon</th>
@@ -211,7 +211,12 @@ export default function OzonFboSuppliesBoard() {
                 <tr key={s.bundle_id} style={{ borderBottom: '1px solid var(--border-hairline)' }}>
                   <td className="p-3 whitespace-nowrap">{s.created_date.slice(0, 10)}</td>
                   <td className="p-3 font-mono whitespace-nowrap">#{s.order_number}</td>
-                  <td className="p-3">{s.storage_warehouse || s.drop_off_warehouse || '—'}</td>
+                  <td className="p-3">
+                    <div style={{ fontWeight: 600 }}>{s.drop_off_warehouse || '—'}</div>
+                    {s.storage_warehouse && (
+                      <div style={{ fontSize: '12px', color: 'var(--fg-3)' }}>→ {s.storage_warehouse}</div>
+                    )}
+                  </td>
                   <td className="p-3">
                     {s.items.length === 0 ? (
                       <span style={{ color: 'var(--fg-3)' }}>Нажми «Обновить из Ozon»</span>

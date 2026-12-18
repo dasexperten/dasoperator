@@ -17,6 +17,16 @@ const route = new Hono<{ Bindings: Env }>();
 
 export const AUTO_DEDUCT_CUTOFF = '2026-12-18';
 
+// Auto-route source warehouse by Ozon drop-off point (Owner 18.12.2026):
+// - Drop-off near Lyubertsy (ЛЮБЕРЦЫ_515, ЛЮБЕРЦЫ_314, ЛЮБЕРЦЫ_АППЗ_5, etc.) → 'lbr'
+// - Drop-off in Saransk (САРАНСК_АППЗ_2, САРАНСК_221, etc.) or default → 'srn'
+export function inferSourceWarehouseFromDropOff(dropOff: string | null | undefined): 'srn' | 'lbr' {
+  const s = (dropOff || '').toLowerCase();
+  if (/люберц|котельник|дзержинск|лыткарин|томилин|малаховк|жуковск/.test(s)) return 'lbr';
+  if (/саранск|мордов/.test(s)) return 'srn';
+  return 'srn';
+}
+
 const ACTIVE_STATES = [
   'READY_TO_SUPPLY',
   'ACCEPTED_AT_SUPPLY_WAREHOUSE',
@@ -267,13 +277,14 @@ export async function syncOzonFboSupplies(env: Env, maxBundlesToFetch = 25): Pro
         : isHistorical
           ? 'historical'
           : (prev?.deduction_status ?? 'pending');
+      const inferredWh = inferSourceWarehouseFromDropOff(dropOff);
 
       await env.DB.prepare(`
         INSERT INTO ozon_fbo_supplies
           (bundle_id, order_id, order_number, created_date, state, state_updated_date,
            drop_off_warehouse, storage_warehouse, items_json, total_units,
            source_warehouse_id, is_historical, deducted_at, deduction_status, deduction_note, synced_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'srn', ?, NULL, ?, NULL, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, NULL, ?)
         ON CONFLICT(bundle_id) DO UPDATE SET
           state = excluded.state,
           state_updated_date = excluded.state_updated_date,
@@ -293,6 +304,7 @@ export async function syncOzonFboSupplies(env: Env, maxBundlesToFetch = 25): Pro
         storage,
         itemsJson,
         totalUnits,
+        inferredWh,
         isHistorical,
         defaultStatus,
         now

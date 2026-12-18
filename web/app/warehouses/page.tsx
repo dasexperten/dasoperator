@@ -53,6 +53,8 @@ export default function WarehousesPage() {
   const [visibleCols, setVisibleCols] = useState<Set<string>>(new Set());
   const [colsInitialized, setColsInitialized] = useState(false);
   const [showColPicker, setShowColPicker] = useState(false);
+  // Owner 18.12.2026: collapse zero-stock warehouses by default, expandable via small triangle toggle.
+  const [showEmptyWarehouses, setShowEmptyWarehouses] = useState(false);
 
   useEffect(() => {
     const fetchAll = async () => {
@@ -342,13 +344,36 @@ export default function WarehousesPage() {
       return next;
     });
 
+  // Identify zero-stock warehouses (0 on_hand and 0 in_production across all SKUs).
+  const emptyWarehouseIds = useMemo(() => {
+    const empty = new Set<string>();
+    for (const w of sortedWarehouses) {
+      const hasOnHand = (totalsByWarehouse.totals[w.code] ?? 0) !== 0;
+      const hasInProd = products.some((p) =>
+        p.warehouses.some((pw) => pw.warehouse_id === w.id && (pw.in_production ?? 0) !== 0)
+      );
+      if (!hasOnHand && !hasInProd) empty.add(w.id);
+    }
+    return empty;
+  }, [sortedWarehouses, totalsByWarehouse, products]);
+  const otwIsEmpty = totalsByWarehouse.otwTotal === 0;
+  const emptyColLabels = useMemo(() => {
+    const labels = sortedWarehouses.filter((w) => emptyWarehouseIds.has(w.id)).map((w) => w.code);
+    if (otwIsEmpty) labels.push('OTW');
+    return labels;
+  }, [sortedWarehouses, emptyWarehouseIds, otwIsEmpty]);
+
   // On mobile: hide Product, show only the picked warehouse + special columns.
-  // On desktop: everything, as before.
+  // On desktop: hide zero-stock warehouses by default unless expanded.
   const showProduct = !isMobile;
-  const showCol = (key: string) => !isMobile || visibleCols.has(key);
+  const showCol = (key: string) => {
+    if (isMobile) return visibleCols.has(key);
+    if (key === 'otw' && otwIsEmpty && !showEmptyWarehouses) return false;
+    return true;
+  };
   const visibleWarehouses = isMobile
     ? sortedWarehouses.filter((w) => visibleCols.has(w.id))
-    : sortedWarehouses;
+    : sortedWarehouses.filter((w) => showEmptyWarehouses || !emptyWarehouseIds.has(w.id));
   const renderedColCount =
     (showProduct ? 2 : 1) +
     visibleWarehouses.length +
@@ -442,6 +467,25 @@ export default function WarehousesPage() {
             }}
           />
         </div>
+        {!loading && emptyColLabels.length > 0 && (
+          <button
+            type="button"
+            onClick={() => setShowEmptyWarehouses((v) => !v)}
+            title={emptyColLabels.join(', ')}
+            className="hidden md:inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold whitespace-nowrap"
+            style={{
+              backgroundColor: showEmptyWarehouses ? 'var(--paper-sunk)' : 'var(--paper-1)',
+              border: '1px solid var(--border-hairline)',
+              borderRadius: 'var(--radius-sm)',
+              color: 'var(--fg-2)',
+            }}
+          >
+            <span style={{ fontSize: '10px', lineHeight: 1 }}>{showEmptyWarehouses ? '▾' : '▸'}</span>
+            {showEmptyWarehouses
+              ? `Скрыть пустые (${emptyColLabels.length})`
+              : `Пустые склады (${emptyColLabels.length})`}
+          </button>
+        )}
         {/* Mobile-only: choose which warehouse columns to show */}
         <div className="dx-show-mobile">
           <button

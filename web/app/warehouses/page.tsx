@@ -505,15 +505,13 @@ export default function WarehousesPage() {
                 >OTW</SortableTh>}
                 {showCol('ozon') && <SortableTh
                   center
-                  withParens
                   bg={MARKETPLACE_TINT.ozon}
                   sortKey="ozon"
                   sort={sort}
                   onClick={handleSortClick}
-                >Ozon · free</SortableTh>}
+                >Ozon</SortableTh>}
                 {showCol('wb') && <SortableTh
                   center
-                  withParens
                   bg={MARKETPLACE_TINT.wb}
                   sortKey="wb"
                   sort={sort}
@@ -648,31 +646,25 @@ export default function WarehousesPage() {
                   }}>
                     {totalsByWarehouse.otwTotal.toLocaleString('en-US')}
                   </td>}
-                  {showCol('ozon') && <td className="px-3 py-2" style={{
+                  {showCol('ozon') && <td className="px-3 py-2 text-right" style={{
                     fontSize: '14px',
                     fontWeight: 700,
                     color: 'var(--fg-1)',
                     backgroundColor: MARKETPLACE_TINT.ozon,
+                    fontVariantNumeric: 'tabular-nums',
+                    whiteSpace: 'nowrap',
                   }}>
-                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 56px', columnGap: '4px', alignItems: 'baseline' }}>
-                      <span style={{ textAlign: 'right', whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>
-                        {marketplaceTotals.ozon.toLocaleString('en-US')}
-                      </span>
-                      <span />
-                    </div>
+                    {marketplaceTotals.ozon.toLocaleString('en-US')}
                   </td>}
-                  {showCol('wb') && <td className="px-3 py-2" style={{
+                  {showCol('wb') && <td className="px-3 py-2 text-right" style={{
                     fontSize: '14px',
                     fontWeight: 700,
                     color: wbStale ? 'var(--fg-muted)' : 'var(--fg-1)',
                     backgroundColor: MARKETPLACE_TINT.wb,
+                    fontVariantNumeric: 'tabular-nums',
+                    whiteSpace: 'nowrap',
                   }}>
-                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 56px', columnGap: '4px', alignItems: 'baseline' }}>
-                      <span style={{ textAlign: 'right', whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>
-                        {marketplaceTotals.wb.toLocaleString('en-US')}
-                      </span>
-                      <span />
-                    </div>
+                    {marketplaceTotals.wb.toLocaleString('en-US')}
                   </td>}
                   {showCol('total') && <td className="px-3 py-2 text-right" style={{
                     fontSize: '14px',
@@ -904,50 +896,22 @@ function OtwCellTd({ value }: { value: number }) {
   );
 }
 
-function MarketplaceCellTd({ value, ourValue = 0, tint, stale = false }: { value: number; ourValue?: number; tint: string; stale?: boolean }) {
-  // API number primary (Ozon/WB FBO from /marketplace/stocks endpoint).
-  // ourValue in parens = our internal stock at the hidden 'ozon' / 'wb'
-  // warehouse — built up from transfer LBR → external operations starting
-  // in Phase 5. Until then ourValue = 0.
+function MarketplaceCellTd({ value, tint, stale = false }: { value: number; ourValue?: number; tint: string; stale?: boolean }) {
   const color = value === 0 || stale ? 'var(--fg-muted)' : 'var(--fg-1)';
 
-  // Parens color = drift signal. Compare api vs our.
-  let parensColor = 'var(--fg-3)';
-  if (value > 0) {
-    const diff = Math.abs(value - ourValue);
-    const pct = diff / value;
-    if (pct > 0.05) parensColor = 'var(--brand-rot)';      // >5% off — red
-    else if (pct > 0.01) parensColor = '#854F0B';          // 1-5% off — amber
-  } else if (ourValue > 0) {
-    // API says nothing, but we have transfers recorded — surface this
-    parensColor = '#854F0B';
-  }
-
   return (
-    <td className="px-3 py-2" style={{ backgroundColor: tint, fontSize: '14px', color, fontWeight: value > 0 && !stale ? 600 : 400 }}>
-      <div
-        style={{
-          display: 'grid',
-          gridTemplateColumns: '1fr 56px',
-          columnGap: '4px',
-          alignItems: 'baseline',
-        }}
-      >
-        <span style={{ textAlign: 'right', whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>
-          {value === 0 && ourValue === 0
-            ? '—'
-            : value > 0
-              ? value.toLocaleString('en-US')
-              : <span style={{ color: 'var(--fg-muted)' }}>0</span>}
-        </span>
-        <span style={{ textAlign: 'left', whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>
-          {!(value === 0 && ourValue === 0) && (
-            <span style={{ color: parensColor, fontWeight: 400, fontSize: '12px' }}>
-              ({ourValue.toLocaleString('en-US')})
-            </span>
-          )}
-        </span>
-      </div>
+    <td
+      className="px-3 py-2 text-right"
+      style={{
+        backgroundColor: tint,
+        fontSize: '14px',
+        color,
+        fontWeight: value > 0 && !stale ? 600 : 400,
+        whiteSpace: 'nowrap',
+        fontVariantNumeric: 'tabular-nums',
+      }}
+    >
+      {value === 0 ? '—' : value.toLocaleString('en-US')}
     </td>
   );
 }

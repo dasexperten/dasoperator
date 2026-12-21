@@ -192,6 +192,7 @@ export interface Env {
   OZON_PORTAL_SCRAPER_ENABLED?: string;
   // Wildberries API (https://*-api.wildberries.ru) — bare token, no Bearer prefix
   WB_API_TOKEN: string;
+  WB_ANALYTICS_TOKEN?: string;
   WB_API_TOKEN_REVIEWS: string;
   // Tamara Haar — preferred reviews/feedbacks token (Owner 2026-07-20). Fallback: WB_API_TOKEN_REVIEWS.
   TAMARA_WB_API_TOKEN_REVIEWS?: string;

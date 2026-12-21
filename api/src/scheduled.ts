@@ -692,6 +692,18 @@ export async function handleScheduled(
       }
     }
 
+    // Daily at 21:45 UTC (00:45 MSK / 01:45 Yerevan) — sync sellable WB FBO stocks (Склад WB РФ * + foreign, excluding burned RU warehouses).
+    if (nowUtc.getUTCHours() === 21 && nowUtc.getUTCMinutes() >= 45) {
+      try {
+        const { syncWbFboStocks } = await import('./lib/wb-fbo-stocks');
+        const wbFboRes = await syncWbFboStocks(env);
+        console.log(`[cron:wb-fbo-stocks] ${JSON.stringify(wbFboRes)}`);
+      } catch (e) {
+        recordFailure(e);
+        console.error('[cron:wb-fbo-stocks] failed:', e);
+      }
+    }
+
     // The model-free steps of this slot run in their own erp-* workers (api/src/cron-steps.ts):
     // promo refill, marketplace pull, mail index, .ru track, .ru orders, loyalty keys.
     // The RetailCRM export finished (crm_sync_state retailcrm:orders_page = done) and was removed.

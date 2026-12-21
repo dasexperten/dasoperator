@@ -155,4 +155,15 @@ route.post('/sync', async (c) => {
   }
 });
 
+// POST /api/wb-fbs-supplies/sync-fbo-stocks — manual trigger for sellable WB FBO stocks
+route.post('/sync-fbo-stocks', async (c) => {
+  try {
+    const { syncWbFboStocks } = await import('../lib/wb-fbo-stocks');
+    const res = await syncWbFboStocks(c.env);
+    return ok(c, res);
+  } catch (err) {
+    return fail(c, 502, [{ code: 'wb_fbo_sync_failed', message: err instanceof Error ? err.message : String(err) }]);
+  }
+});
+
 export default route;

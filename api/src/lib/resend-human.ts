@@ -66,8 +66,8 @@ export function isAllowedHumanFrom(from: string): boolean {
 export const OWNER_GMAIL = 'dasexperten@gmail.com';
 /** Ящик, чья переписка всегда идёт Владельцу скрытой копией (Owner 2026-09-17). */
 export const OWNER_BCC_FROM = 'support@dasexperten.com';
-/** Ящики, чья переписка тоже идёт Владельцу скрытой копией: pro@ — письма врачам dentist-scout (03.12.2026, §6.0d). */
-export const OWNER_BCC_FROMS = new Set([OWNER_BCC_FROM, 'pro@dasexperten.ru']);
+/** Ящики, чья переписка тоже идёт Владельцу скрытой копией: pro@ — письма врачам dentist-scout (03.12.2026, §6.0d); retail@ — Денис, вся почта ящика (25.12.2026; входящие — owner-copy.ts). */
+export const OWNER_BCC_FROMS = new Set([OWNER_BCC_FROM, 'pro@dasexperten.ru', 'retail@dasexperten.ru']);
 
 /** Strip personal Gmail from to/cc/bcc for brand sends (Owner 2026-07-21). */
 export function stripPersonalGmail(list: string[] | undefined): string[] | undefined {

@@ -29,3 +29,7 @@ test('empty or repeated pagination fails explicitly',async()=>{
  const old=globalThis.fetch;globalThis.fetch=async()=>Response.json({data:[],has_more:true});
  try{await assert.rejects(receivedAttachments('fixture','message'),/pagination_invalid/);}finally{globalThis.fetch=old;}
 });
+test('current provider file host is accepted, a lookalike is not',async()=>{
+ const old=globalThis.fetch;let link='https://cdn.resend.app/file1';globalThis.fetch=async url=>String(url).startsWith('https://api.resend.com/')?Response.json({data:[{...meta,download_url:link}],has_more:false}):new Response(new Uint8Array([1,2,3,4]));
+ try{assert.equal((await receivedAttachments('fixture','message')).length,1);link='https://cdn.resend.app.example.org/f';await assert.rejects(receivedAttachments('fixture','message'),/url_invalid/);}finally{globalThis.fetch=old;}
+});

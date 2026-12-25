@@ -28,6 +28,7 @@ import { Hono } from 'hono';
 import type { Env } from '../types';
 import { archiveEmail, type ArchiveEmailInput } from '../lib/inbox-archive';
 import { receivedAttachments } from '../lib/resend-inbound-attachments';
+import { copyToOwner } from '../lib/owner-copy';
 
 const app = new Hono<{ Bindings: Env }>();
 
@@ -201,7 +202,22 @@ app.post('/resend', async (c) => {
     return c.json({success:false,error:'message_or_attachments_not_archived'},503);
   }
 
-  return c.json({ success: true, mailbox, email_id: emailId, body_fetched: full !== null });
+  // Копия Владельцу — после архива: письмо уже сохранено, и повтор вебхука
+  // дописывает только недостающее (ключ идемпотентности один на письмо).
+  let ownerCopy: string;
+  try {
+    const headers = (src.headers ?? {}) as Record<string, unknown>;
+    ownerCopy = await copyToOwner(c.env.RESEND_API_KEY || '', {
+      emailId, mailbox, from: payload.from, to: payload.to, cc: payload.cc, subject: payload.subject ?? '',
+      text: payload.text, html: payload.html, attachments: payload.attachments,
+      messageId: typeof src.message_id === 'string' ? src.message_id : undefined,
+      references: headers.references === undefined ? undefined : String(headers.references),
+    });
+  } catch {
+    return c.json({ success: false, error: 'owner_copy_not_sent' }, 503);
+  }
+
+  return c.json({ success: true, mailbox, email_id: emailId, body_fetched: full !== null, owner_copy: ownerCopy });
 });
 
 export default app;

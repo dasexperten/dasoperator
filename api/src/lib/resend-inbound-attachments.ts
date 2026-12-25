@@ -1,5 +1,9 @@
 import type { RawAttachment } from './inbox-archive';
 
+// Resend отдаёт файлы с cdn.resend.app (увидено 25.12.2026); прежний адрес оставлен.
+// Пока нового адреса не было в списке, каждое письмо с вложением получало 503 и не попадало в архив.
+const FILE_HOSTS = new Set(['inbound-cdn.resend.com', 'cdn.resend.app']);
+
 // Receiving webhook metadata is not a file. Resolve fresh provider URLs and
 // archive real bytes before acknowledging receipt; never persist signed URLs.
 export async function receivedAttachments(apiKey: string, emailId: string): Promise<RawAttachment[]> {
@@ -18,7 +22,7 @@ export async function receivedAttachments(apiKey: string, emailId: string): Prom
       seen.add(item.id);
       if (out.length >= 20 || !Number.isSafeInteger(item.size) || item.size < 0 || item.size > 10*1024*1024 || total+item.size > 20*1024*1024) throw new Error('attachment_archive_limit');
       const url=new URL(item.download_url);
-      if (url.protocol!=='https:' || url.hostname!=='inbound-cdn.resend.com' || url.username || url.password) throw new Error('attachment_url_invalid');
+      if (url.protocol!=='https:' || !FILE_HOSTS.has(url.hostname) || url.username || url.password) throw new Error('attachment_url_invalid');
       const file=await fetch(url, {redirect:'error',signal:AbortSignal.timeout(20000)});
       if (!file.ok || !file.body) throw new Error('attachment_download_unavailable');
       const reader=file.body.getReader(), chunks:Uint8Array[]=[]; let size=0;

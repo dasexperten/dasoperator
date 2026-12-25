@@ -62,3 +62,29 @@ test('slow post checks leave the remainder explicitly deferred',async t=>{
  const f=load('./ugc-link-health.ts',{instagramPostFallback:async()=>{throw Error('unexpected paid call')},classifyUgcLink,isSafePublicHttpUrl},'runUgcLinkHealthBatch');
  const result=await f({DB:d},6);assert.equal(result.checked,3);assert.equal(result.deferred,3);
 });
+
+test('2026-12-25: the profile selector takes the newest sender id in one pass, not one archive scan per blogger',async()=>{
+ const fake=db([]);await profile(fake,async()=>({status:'disabled'}));const query=fake.queries.find(x=>x.startsWith('WITH collaboration_activity'));
+ const d=new DatabaseSync(':memory:');d.exec(`CREATE TABLE ugc_creators(id TEXT,archived_at TEXT); CREATE TABLE ugc_creator_platforms(id TEXT,creator_id TEXT,platform TEXT,normalized_handle TEXT,profile_attempted_at TEXT); CREATE TABLE ugc_collaborations(creator_id TEXT,last_contact_at TEXT,invited_at TEXT,accepted_at TEXT,sample_sent_at TEXT,published_at TEXT); CREATE TABLE ugc_ig_messages(direction TEXT,from_username TEXT,from_id TEXT,conversation_id TEXT,created_at TEXT);
+  INSERT INTO ugc_creators VALUES('a',NULL),('b',NULL); INSERT INTO ugc_creator_platforms VALUES('pa','a','instagram','katy',NULL),('pb','b','instagram','silent',NULL);
+  INSERT INTO ugc_ig_messages VALUES('in','Katy','new','c1','2026-12-02'),('in','katy','old','c1','2026-12-01'),('in','katy',NULL,'c1','2026-12-03'),('out','katy','ours','c1','2026-12-04');`);
+ assert.deepEqual(d.prepare(query).all(null,20).map(r=>[r.normalized_handle,r.igsid]).sort(),[['katy','new'],['silent',null]]);
+ assert.equal(query.match(/FROM ugc_ig_messages/g).length,2);assert.doesNotMatch(query,/lower\(m\.from_username\)=cp/);d.close();
+});
+test('2026-12-25: one reel the database refuses never stops the night; a night of refusals is an error',async t=>{
+ const original=globalThis.fetch;globalThis.fetch=async()=>new Response('blocked',{status:403});t.after(()=>{globalThis.fetch=original});
+ for(const [bad,ok] of [[['c1'],5],[['c0','c1','c2','c3','c4','c5'],0]]){
+  const d=db(Array.from({length:6},(_,i)=>({id:'c'+i,content_url:'https://www.instagram.com/reel/ExampleCode'+i+'/'})));
+  const save=d.batch;d.batch=async s=>save(s);const prepare=d.prepare.bind(d);
+  d.prepare=sql=>{const s=prepare(sql),bind=s.bind,run=s.run;let v;s.bind=(...a)=>{v=a;bind.apply(s,a);return s};s.run=async()=>{if(bad.some(b=>v.includes(b)))throw Error('D1 DB is overloaded');return run()};return s};
+  const f=load('./ugc-link-health.ts',{instagramPostFallback:async()=>({status:'unknown'}),classifyUgcLink,isSafePublicHttpUrl},'runUgcLinkHealthBatch');
+  if(!ok)await assert.rejects(f({DB:d},6),/all 6 checks failed/);
+  else{const r=await f({DB:d},6);assert.equal(r.checked,ok);assert.equal(r.failed,1);assert.equal(r.deferred,0);}
+ }
+});
+test('2026-12-25: paid readings of one group wait together',async t=>{
+ const original=globalThis.fetch;globalThis.fetch=async()=>new Response('blocked',{status:403});t.after(()=>{globalThis.fetch=original});
+ let now=0,peak=0;const d=db(Array.from({length:3},(_,i)=>({id:'c'+i,content_url:'https://www.instagram.com/reel/ExampleCode'+i+'/'})));
+ const f=load('./ugc-link-health.ts',{instagramPostFallback:async()=>{peak=Math.max(peak,++now);await new Promise(r=>setTimeout(r,20));now--;return {status:'unknown'}},classifyUgcLink,isSafePublicHttpUrl},'runUgcLinkHealthBatch');
+ assert.equal((await f({DB:d},3)).checked,3);assert.equal(peak,3);
+});

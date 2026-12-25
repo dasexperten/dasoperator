@@ -29,6 +29,10 @@ function transientD1(error: unknown): boolean {
   return false;
 }
 
+// 2026-12-25: an overloaded database refused the closing record too, so eight nights looked as if they never
+// ended. The refused statement was not executed; it is repeated after the 10-second window has passed.
+const overloadedD1 = (error: unknown): boolean => /D1 DB is overloaded/i.test(error instanceof Error ? error.message : String(error));
+
 export async function journalWrite(write: () => Promise<D1Result>, retry: (attempt: number) => void): Promise<D1Result> {
   for (let attempt = 1; ; attempt++) {
     try {
@@ -37,9 +41,10 @@ export async function journalWrite(write: () => Promise<D1Result>, retry: (attem
       if (!status.success) throw new Error(status.error || 'D1 journal write unsuccessful');
       return result;
     } catch (error) {
-      if (attempt >= 3 || !transientD1(error)) throw error;
+      const overloaded = overloadedD1(error);
+      if (attempt >= 3 || !(overloaded || transientD1(error))) throw error;
       retry(attempt);
-      await new Promise(resolve => setTimeout(resolve, 50 * 2 ** (attempt - 1) + Math.floor(Math.random() * 25)));
+      await new Promise(resolve => setTimeout(resolve, (overloaded ? 5_000 : 50) * 2 ** (attempt - 1) + Math.floor(Math.random() * 25)));
     }
   }
 }

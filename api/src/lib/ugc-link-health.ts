@@ -133,7 +133,7 @@ async function saveCheck(env: Env, result: CheckResult): Promise<void> {
   ]);
 }
 
-export async function runUgcLinkHealthBatch(env: Env, requestedLimit = DEFAULT_LIMIT, contentId?: string): Promise<Record<string, unknown>> {
+export async function runUgcLinkHealthBatch(env: Env, requestedLimit = DEFAULT_LIMIT, contentId?: string, budgetMs = BATCH_TIME_BUDGET_MS): Promise<Record<string, unknown>> {
   if (contentId !== undefined && !/^[A-Za-z0-9_-]{1,160}$/.test(contentId)) throw new Error('invalid_content_id');
   const limit = Math.max(1, Math.min(MAX_LIMIT, Math.trunc(requestedLimit || DEFAULT_LIMIT)));
   const due = await env.DB.prepare(
@@ -141,17 +141,19 @@ export async function runUgcLinkHealthBatch(env: Env, requestedLimit = DEFAULT_L
      WHERE content_url IS NOT NULL AND TRIM(content_url) <> ''
        AND (?2 IS NULL OR id = ?2)
        AND (?2 IS NOT NULL OR ${dueCadenceSql('published_at','link_checked_at')} OR (content_url LIKE '%instagram.com/%' AND ${dueCadenceSql('published_at','metrics_checked_at')}))
-     ORDER BY link_checked_at IS NOT NULL ASC, datetime(link_checked_at) ASC, imported_at ASC, id ASC
+     ORDER BY (link_checked_at IS NOT NULL AND COALESCE(julianday(published_at)<julianday('now','-30 days'),1)) ASC, datetime(link_checked_at) ASC, imported_at ASC, id ASC
      LIMIT ?1`
   ).bind(limit, contentId ?? null).all<DueLink>();
   const rows = due.results ?? [];
   const results: CheckResult[] = [];
+  let failed = 0;
   const startedAt = Date.now();
   for (let offset = 0; offset < rows.length; offset += CONCURRENCY) {
-    if (Date.now() - startedAt >= BATCH_TIME_BUDGET_MS) break;
-    const group = await Promise.all(rows.slice(offset, offset + CONCURRENCY).map(inspectLink));
-    for (const result of group) {
-      const row = rows.find(row => row.id === result.contentId)!;
+    if (Date.now() - startedAt >= budgetMs) break;
+    // 2026-12-25: the paid readings of a group wait together (each takes up to 40 seconds; one by one a night
+    // covered 12 reels), and a reel that could not be read or saved never stops the others.
+    await Promise.all(rows.slice(offset, offset + CONCURRENCY).map(async (row) => { try {
+      const result = await inspectLink(row);
       const ig = /^(https?:\/\/)?(www\.)?instagram\.com\//i.test(row.content_url);
       if (result.status === 'restricted' || result.status === 'unknown' || (result.status === 'active' && ig)) {
         const fallback = await instagramPostFallback(env, { url: row.content_url, cacheForMs: refreshCadence({activityAt:row.published_at,checkedAt:row.link_checked_at,manual:Boolean(contentId)}).cacheForMs });
@@ -159,7 +161,7 @@ export async function runUgcLinkHealthBatch(env: Env, requestedLimit = DEFAULT_L
           result.pending = true;
           if (result.status === 'active') await saveCheck(env, result);
           results.push(result);
-          continue; // Missing metrics remain due; never discard a successful lightweight check.
+          return; // Missing metrics remain due; never discard a successful lightweight check.
         }
         if (fallback.status === 'ok') {
           result.status = 'active'; result.checkedAt = fallback.observedAt ?? result.checkedAt;
@@ -169,8 +171,9 @@ export async function runUgcLinkHealthBatch(env: Env, requestedLimit = DEFAULT_L
       }
       await saveCheck(env, result);
       results.push(result);
-    }
+    } catch { failed += 1; } }));
   }
+  if (failed && !results.length) throw new Error(`UGC links: all ${failed} checks failed`);
   const counts = Object.fromEntries(['active', 'missing', 'restricted', 'unknown', 'invalid'].map((status) => [status, results.filter((r) => r.status === status).length]));
-  return { selected: rows.length, checked: results.filter(r => !r.pending).length, pending: results.filter(r => r.pending).length, deferred: rows.length - results.length, limit, counts, checked_at: new Date().toISOString() };
+  return { selected: rows.length, checked: results.filter(r => !r.pending).length, pending: results.filter(r => r.pending).length, failed, deferred: rows.length - results.length - failed, limit, counts, checked_at: new Date().toISOString() };
 }

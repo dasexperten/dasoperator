@@ -18,7 +18,9 @@ export async function runUgcSilentPurge(env: Env, now = Date.now()): Promise<{ d
       JOIN ugc_creator_platforms p ON p.creator_id = c.id AND p.platform = 'instagram'
      WHERE COALESCE(c.lifecycle_stage, '') IN ('', 'silent')
        AND c.created_at <= ?1
-       AND NOT EXISTS (SELECT 1 FROM ugc_ig_messages m WHERE m.direction = 'in' AND LOWER(COALESCE(m.from_username, '')) = LOWER(p.normalized_handle))
+       -- 2026-12-25: the senders are listed once; a scan per blogger read 8 million rows and held the database for 9 seconds.
+       AND (p.normalized_handle IS NULL OR LOWER(p.normalized_handle) NOT IN
+         (SELECT LOWER(COALESCE(m.from_username, '')) FROM ugc_ig_messages m WHERE m.direction = 'in'))
        AND NOT EXISTS (SELECT 1 FROM ugc_payouts y WHERE y.creator_id = c.id)
        AND NOT EXISTS (SELECT 1 FROM ugc_source_records r WHERE r.creator_id = c.id)
        AND NOT EXISTS (SELECT 1 FROM ugc_content k WHERE k.creator_id = c.id)

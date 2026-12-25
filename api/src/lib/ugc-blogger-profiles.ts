@@ -66,13 +66,19 @@ export async function refreshBloggerProfiles(env: Env, profileId?: string, limit
       SELECT h.handle,MAX(julianday(m.created_at)) activity_jd FROM conversation_handles h
       JOIN ugc_ig_messages m ON m.conversation_id=h.conversation_id
       WHERE julianday(m.created_at)<=julianday('now') GROUP BY h.handle
+    ), last_sender AS MATERIALIZED (
+      -- 2026-12-25: one pass over the archive (SQLite returns from_id of the MAX row). The former lookup per
+      -- blogger read 9 million rows, held the database for 8 seconds and broke both night jobs.
+      SELECT lower(from_username) handle,from_id,MAX(created_at) FROM ugc_ig_messages
+      WHERE direction='in' AND from_username IS NOT NULL AND from_id IS NOT NULL GROUP BY lower(from_username)
     ), candidates AS (
       SELECT cp.id,cp.normalized_handle,cp.profile_attempted_at,
         strftime('%Y-%m-%dT%H:%M:%fZ',NULLIF(MAX(COALESCE(ca.activity_jd,0),COALESCE(ma.activity_jd,0)),0)) activity_at,
-        (SELECT from_id FROM ugc_ig_messages m WHERE m.direction='in' AND lower(m.from_username)=cp.normalized_handle AND m.from_id IS NOT NULL ORDER BY m.created_at DESC LIMIT 1) igsid
+        ls.from_id igsid
       FROM ugc_creator_platforms cp
       LEFT JOIN collaboration_activity ca ON ca.creator_id=cp.creator_id
       LEFT JOIN message_activity ma ON ma.handle=cp.normalized_handle
+      LEFT JOIN last_sender ls ON ls.handle=cp.normalized_handle
       WHERE cp.platform='instagram' AND (?1 IS NULL OR cp.id=?1)
         AND EXISTS (SELECT 1 FROM ugc_creators c WHERE c.id=cp.creator_id AND (c.archived_at IS NULL OR ?1 IS NOT NULL))
     ) SELECT *,COUNT(*) OVER() due_count FROM candidates WHERE ?1 IS NOT NULL OR ${dueCadenceSql('activity_at','profile_attempted_at')}

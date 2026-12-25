@@ -88,3 +88,9 @@ test('2026-12-25: paid readings of one group wait together',async t=>{
  const f=load('./ugc-link-health.ts',{instagramPostFallback:async()=>{peak=Math.max(peak,++now);await new Promise(r=>setTimeout(r,20));now--;return {status:'unknown'}},classifyUgcLink,isSafePublicHttpUrl},'runUgcLinkHealthBatch');
  assert.equal((await f({DB:d},3)).checked,3);assert.equal(peak,3);
 });
+test('2026-12-25: videos stored in the ERP itself never enter the public link check',async()=>{
+ const fake=db([]);await load('./ugc-link-health.ts',{instagramPostFallback:async()=>({status:'unknown'}),classifyUgcLink,isSafePublicHttpUrl},'runUgcLinkHealthBatch')({DB:fake},10);
+ const d=new DatabaseSync(':memory:');d.exec(`CREATE TABLE ugc_content(id,content_url,published_at,link_checked_at,metrics_checked_at,imported_at);
+  INSERT INTO ugc_content(id,content_url) VALUES('own','https://dasoperator-api.dasexperten.workers.dev/ugc-video/ugcc_dv_1'),('reel','https://www.instagram.com/reel/ExampleCode/');`);
+ assert.deepEqual(d.prepare(fake.queries[0]).all(10,null).map(r=>r.id),['reel']);d.close();
+});

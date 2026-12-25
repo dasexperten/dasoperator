@@ -139,6 +139,7 @@ export async function runUgcLinkHealthBatch(env: Env, requestedLimit = DEFAULT_L
   const due = await env.DB.prepare(
     `SELECT id, content_url, published_at, link_checked_at FROM ugc_content
      WHERE content_url IS NOT NULL AND TRIM(content_url) <> ''
+       AND instr(content_url,'/ugc-video/')=0 -- our own stored files: a worker reading this address gets a false 404
        AND (?2 IS NULL OR id = ?2)
        AND (?2 IS NOT NULL OR ${dueCadenceSql('published_at','link_checked_at')} OR (content_url LIKE '%instagram.com/%' AND ${dueCadenceSql('published_at','metrics_checked_at')}))
      ORDER BY (link_checked_at IS NOT NULL AND COALESCE(julianday(published_at)<julianday('now','-30 days'),1)) ASC, datetime(link_checked_at) ASC, imported_at ASC, id ASC

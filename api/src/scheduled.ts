@@ -644,9 +644,10 @@ export async function handleScheduled(
     const nowUtc = new Date(event.scheduledTime);
     if (nowUtc.getUTCHours() === 4 && nowUtc.getUTCMinutes() >= 30 && nowUtc.getUTCMinutes() < 45) {
       try {
-        const { runOzonPerfStockGuard } = await import('./lib/ozon-perf-stock-guard');
+        const { runOzonPerfStockGuard, assertGuardCompleted } = await import('./lib/ozon-perf-stock-guard');
         const guardRes = await runOzonPerfStockGuard(env);
         console.log(`[cron:ozon-perf-stock-guard] ${JSON.stringify(guardRes)}`);
+        assertGuardCompleted(guardRes);
         await recordErpRecovery(env, 'ozon_perf_stock_guard');
       } catch (e) {
         recordFailure(e);

@@ -23,7 +23,9 @@ export async function receivedAttachments(apiKey: string, emailId: string): Prom
       if (out.length >= 20 || !Number.isSafeInteger(item.size) || item.size < 0 || item.size > 10*1024*1024 || total+item.size > 20*1024*1024) throw new Error('attachment_archive_limit');
       const url=new URL(item.download_url);
       if (url.protocol!=='https:' || !FILE_HOSTS.has(url.hostname) || url.username || url.password) throw new Error('attachment_url_invalid');
-      const file=await fetch(url, {redirect:'error',signal:AbortSignal.timeout(20000)});
+      // 'manual', не 'error': среда Cloudflare Workers 'error' не знает и бросает TypeError.
+      // Перенаправление всё равно не проходит — 3xx не ok.
+      const file=await fetch(url, {redirect:'manual',signal:AbortSignal.timeout(20000)});
       if (!file.ok || !file.body) throw new Error('attachment_download_unavailable');
       const reader=file.body.getReader(), chunks:Uint8Array[]=[]; let size=0;
       for (;;) {

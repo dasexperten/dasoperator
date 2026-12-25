@@ -13,7 +13,7 @@ const meta={id:'file1',filename:'image.png',size:4,content_type:'image/png',cont
 test('receiving lists and downloads actual image bytes without forwarding API credentials to CDN',async()=>{
  const old=globalThis.fetch;globalThis.fetch=async(url,init)=>{
   if(String(url).startsWith('https://api.resend.com/')){assert.equal(init.headers.Authorization,'Bearer fixture');return Response.json({data:[meta],has_more:false});}
-  assert.equal(init.headers,undefined);assert.equal(init.redirect,'error');return new Response(new Uint8Array([1,2,3,4]));
+  assert.equal(init.headers,undefined);assert.equal(init.redirect,'manual');return new Response(new Uint8Array([1,2,3,4]));
  };
  try{const rows=await receivedAttachments('fixture','message');assert.equal(rows[0].contentId,'image1');assert.equal(rows[0].disposition,'inline');assert.deepEqual([...new Uint8Array(rows[0].content)],[1,2,3,4]);}finally{globalThis.fetch=old;}
 });

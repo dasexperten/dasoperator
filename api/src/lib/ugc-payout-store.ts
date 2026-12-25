@@ -223,8 +223,10 @@ export async function ugcPayoutSweep(env: Env): Promise<number> {
   }
   // Owner 2026-10-19: no periodic «was it delivered?» check — Instagram's answer to the send sets the status.
   // Owner 2026-10-18: a paid payout whose message did not go out is retried until it does (within 6 days).
+  // 2026-12-25: this path writes in Instagram Direct only. A VK author has no Instagram chat, so one VK payout
+  // failed every run for six days; VK authors are told in VK.
   const unsent = await env.DB.prepare(
-    `SELECT * FROM ugc_payouts WHERE status='paid' AND konsol_payment_id IS NOT NULL AND paid_notice_at IS NULL
+    `SELECT * FROM ugc_payouts WHERE status='paid' AND COALESCE(platform,'instagram')='instagram' AND konsol_payment_id IS NOT NULL AND paid_notice_at IS NULL
        AND COALESCE(notice_status,'') NOT IN ('queued','reviewed','delivered') AND paid_at > ?1 ORDER BY paid_at LIMIT 5`
   ).bind(new Date(Date.now() - 6 * 86_400_000).toISOString()).all<Record<string, any>>();
   const d = deps(env);
@@ -245,7 +247,7 @@ export async function ugcPayoutSweep(env: Env): Promise<number> {
   // Owner 2026-10-19: a failed payout whose message did not go out is retried the same way. Only failures from
   // this rule on (older ones were already handled by hand: madifood_, eseniya__oo3__).
   const unsentFailed = await env.DB.prepare(
-    `SELECT * FROM ugc_payouts WHERE status='failed' AND konsol_payment_id IS NOT NULL AND paid_notice_at IS NULL
+    `SELECT * FROM ugc_payouts WHERE status='failed' AND COALESCE(platform,'instagram')='instagram' AND konsol_payment_id IS NOT NULL AND paid_notice_at IS NULL
        AND COALESCE(notice_status,'') NOT IN ('queued','reviewed','delivered') AND failed_at > ?1 ORDER BY failed_at LIMIT 5`
   ).bind('2026-10-19T09:30:00.000Z').all<Record<string, any>>();
   for (const row of unsentFailed.results ?? []) {

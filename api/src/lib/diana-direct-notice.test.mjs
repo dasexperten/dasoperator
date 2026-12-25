@@ -1,5 +1,5 @@
 import test from 'node:test';import assert from 'node:assert/strict';import {DatabaseSync} from 'node:sqlite';
-import {runPayoutNotice,runGoldWelcome,runOwnerChoice,sendProactive} from './diana-direct-notice.mjs';
+import {noticeNote,noticeStatesOutcome,runPayoutNotice,runGoldWelcome,runOwnerChoice,sendProactive} from './diana-direct-notice.mjs';
 const NOW=Date.parse('2026-11-11T09:00:00Z');
 const EXPIRED=Date.parse('2026-11-12T08:00:00Z');
 function db(){const d=new DatabaseSync(':memory:');d.exec(`CREATE TABLE ugc_payouts(id TEXT PRIMARY KEY,handle TEXT,status TEXT,amount_minor INTEGER,product TEXT,note TEXT,konsol_payment_id TEXT,konsol_status TEXT,paid_at TEXT,failed_at TEXT,notice_status TEXT,notice_message_id TEXT,notice_error TEXT,notice_at TEXT,paid_notice_at TEXT,updated_at INTEGER);CREATE TABLE crm_sync_state(key TEXT PRIMARY KEY,value TEXT,updated_at INTEGER);`);
@@ -148,4 +148,29 @@ test('Owner 07.12: a notice of two sentences over 200 characters goes out as two
  const r=await runPayoutNotice({env,event:{cid:'c1',message_id:'m2',event_id:'action:x',task:'payout_paid_notice',payout_id:'p1'},token:'t',infer,prepareContext:ctx,fetchImpl:meta(sent),now:NOW});
  assert.equal(r.status,'complete');assert.equal(sent.length,2);
  assert.ok(sent.every(x=>x.message.text.length<=200));assert.equal(sent[1].message.text,second);
+});
+
+test('2026-12-25: the approval wording of the intake note never reaches the model; payment is stated as a fact',async()=>{
+ assert.equal(noticeNote('Реквизиты проверены по исходной переписке. Ожидает одобрения Владельца.'),'Реквизиты проверены по исходной переписке.');
+ assert.equal(noticeNote('SENSITIV 4 щётки'),'SENSITIV 4 щётки');assert.equal(noticeNote(null),null);
+ const {d,env}=db();d.prepare("INSERT INTO ugc_payouts(id,handle,status,amount_minor,note,konsol_payment_id,konsol_status,paid_at) VALUES('p1','alice','paid',45300,'Реквизиты проверены. Ожидает одобрения Владельца.','k1','executed','2026-11-11T08:05:00Z')").run();
+ const sent=[];let seen,prompt;
+ const r=await runPayoutNotice({env,event:{cid:'c1',event_id:'action:p',task:'payout_paid_notice',payout_id:'p1'},token:'t',infer:async m=>{prompt=m[0].content;seen=JSON.parse(m[1].content);return{text:'{"reply":"Перевели 453 ₽.","send_cards":false}'};},prepareContext:ctx,fetchImpl:meta(sent),now:NOW});
+ assert.equal(r.status,'complete');assert.equal(seen.payout_status,'paid');assert.doesNotMatch(JSON.stringify(seen),/одобрени/);assert.match(prompt,/we have transferred 453 RUB/);
+});
+
+test('2026-12-25: an empty answer gets exactly one more try; a second empty one sends nothing',async()=>{
+ for(const [answers,status,posts] of [[['','Перевели 453 ₽.'],'complete',1],[['',''],'pending',0],[['Перевод 453 ₽ ожидает одобрения.','Перевели 453 ₽.'],'complete',1],[['Не могу подготовить ответ.','Не могу подготовить ответ.'],'pending',0]]){
+  const {d,env}=db();d.prepare("INSERT INTO ugc_payouts(id,handle,status,amount_minor,konsol_payment_id,konsol_status,paid_at) VALUES('p1','alice','paid',45300,'k1','executed','2026-11-11T08:05:00Z')").run();
+  const sent=[];let n=0;
+  const r=await runPayoutNotice({env,event:{cid:'c1',event_id:'action:p',task:'payout_paid_notice',payout_id:'p1'},token:'t',infer:async()=>({text:JSON.stringify({reply:answers[n++],send_cards:false})}),prepareContext:ctx,fetchImpl:meta(sent),now:NOW});
+  assert.equal(r.status,status);assert.equal(n,2);assert.equal(sent.length,posts);if(!posts)assert.equal(r.detail,answers[1]?'outcome_not_stated':'empty');
+ }
+});
+
+test('2026-12-25: only a text that states the real outcome counts as a notice',()=>{
+ for(const t of ['Перевели вам 1 218 ₽ по СБП.','Мы перевели 1218 рублей','Отправили 1\u00a0218 ₽'])assert.equal(noticeStatesOutcome(t,true,'1218'),true,t);
+ assert.equal(noticeStatesOutcome('Перевели 485,50 ₽',true,'485.50'),true);
+ for(const t of ['Перевели 218 ₽','Перевели деньги, проверьте','Перевод 1218 ₽ ожидает одобрения','1218'])assert.equal(noticeStatesOutcome(t,true,'1218'),false,t);
+ assert.equal(noticeStatesOutcome('Банк отклонил наш перевод. Подскажите другой банк?',false,'485'),true);assert.equal(noticeStatesOutcome('Не могу подготовить ответ.',false,'485'),false);
 });

@@ -2,7 +2,7 @@ import test from 'node:test';import assert from 'node:assert/strict';import {Dat
 import {runRoundCreator} from './diana-round-run.mjs';
 // 18:00 Yerevan round = 17:00 Moscow, inside the reminder window (Owner 2026-11-18, K4).
 const now=Date.parse('2026-11-11T14:00:00Z'),H=3600_000;
-function setup({lastOutAgo=30*H,lastInAgo=40*H,lastFrom='us',herAgo=H/2,decision={action:'send',reply:'Мария, как ваш заказ? Пришёл? 🌷'}}={}){
+function setup({lastOutAgo=21*H,lastInAgo=22*H,lastFrom='us',herAgo=H/2,decision={action:'send',reply:'Мария, как ваш заказ? Пришёл? 🌷'}}={}){
  const s=new DatabaseSync(':memory:');s.exec('CREATE TABLE crm_sync_state(key TEXT PRIMARY KEY,value TEXT,updated_at INTEGER);CREATE TABLE ugc_payouts(creator_id TEXT,status TEXT,amount_minor INTEGER,paid_at TEXT,created_at INTEGER)');
  const env={GITHUB_TOKEN:'x',DB:{prepare(sql){let v=[];return{bind(...a){v=a;return this},async first(){return s.prepare(sql).get(...v)??null},async all(){return{results:s.prepare(sql).all(...v)}},async run(){return{meta:{changes:Number(s.prepare(sql).run(...v).changes)}}}}}}};
  const msgs=[{id:'i',created_time:new Date(now-lastInAgo).toISOString(),from:{id:'blogger'},message:'Заказала'},{id:'o',created_time:new Date(now-lastOutAgo).toISOString(),from:{id:'17841466350261166'},message:'Пришлите скрин заказа'}];
@@ -22,7 +22,7 @@ test('a silent blogger at a working stage gets one follow-up, and never twice in
  assert.equal((await runRoundCreator(f.args)).reason,'already_done_this_round');assert.equal(f.sent.length,1);
 });
 test('no follow-up when she wrote last, when we wrote recently, outside the window, or when Diana decides none',async()=>{
- for(const [opts,reason] of [[{lastFrom:'her'},'creator_waiting_direct_answers'],[{lastOutAgo:5*H},'written_recently'],[{lastInAgo:8*24*H},'outside_instagram_window'],[{decision:{action:'none',reply:null}},'diana_decided_no_follow_up']]){
+ for(const [opts,reason] of [[{lastFrom:'her'},'creator_waiting_direct_answers'],[{lastOutAgo:5*H},'written_recently'],[{lastInAgo:31*24*H,lastOutAgo:30*24*H},'outside_instagram_window'],[{lastInAgo:40*H},'reminder_not_due'],[{decision:{action:'none',reply:null}},'diana_decided_no_follow_up']]){
   const f=setup(opts);const r=await runRoundCreator(f.args);assert.equal(r.reason,reason);assert.equal(f.sent.length,0);}
 });
 test('her unanswered message older than an hour is answered by the round, once, whatever its age (Owner 2026-11-18)',async()=>{
@@ -58,4 +58,24 @@ test('Owner 2026-11-19 (dasha_vous): her unanswered refund-number question is an
  f.args.fetchImpl=async(url,init)=>{if(String(url).includes('/messages?')){const j=await (await orig(url,init)).json();j.data[0].message='на какой номер вернуть деньги?';return Response.json(j);}return orig(url,init);};
  const r=await runRoundCreator(f.args);assert.equal(r.status,'answered');assert.equal(f.sent.length,1);
  assert.equal(f.sent[0].message.text,'Вот номер для возврата: Т-Банк, +7 930 955-40-25');
+});
+test('2026-12-25: a reminder past 24 hours waits once in the browser queue and is never posted to Instagram',async()=>{
+ const f=setup({lastOutAgo:6*24*H,lastInAgo:9*24*H,decision:{action:'send',reply:'Мария, как ваш заказ?\nПришёл?'}});
+ const r=await runRoundCreator(f.args);assert.deepEqual(r,{status:'queued',reason:'round_reminder_queued'});assert.equal(f.sent.length,0);
+ const q=JSON.parse(f.s.prepare("SELECT value FROM crm_sync_state WHERE key='browser_queue:maria'").get().value);
+ assert.equal(q.kind,'round_reminder');assert.deepEqual(q.items,[{text:'Мария, как ваш заказ? Пришёл?'}]);
+ f.args.infer=async()=>{throw Error('model must not be called');};
+ assert.equal((await runRoundCreator({...f.args,runId:'r2'})).reason,'already_in_browser_queue');
+});
+test('another queued message is never overwritten; her new message removes only a stale reminder',async()=>{
+ for(const [kind,left] of [['gold',1],['round_reminder',0]]){
+  const f=setup({decision:{action:'none',reply:null}});
+  f.s.prepare('INSERT INTO crm_sync_state VALUES(?,?,?)').run('browser_queue:maria',JSON.stringify({handle:'maria',kind,items:[{text:'x'}]}),now);
+  await runRoundCreator(f.args);assert.equal(f.s.prepare("SELECT COUNT(*) n FROM crm_sync_state WHERE key='browser_queue:maria'").get().n,left);
+ }
+});
+test('her unanswered message past 24 hours is left to the hand-reply alert: nothing sent, queued or closed',async()=>{
+ const f=setup({lastFrom:'her',herAgo:30*H,lastOutAgo:31*H,lastInAgo:32*H});
+ assert.equal((await runRoundCreator(f.args)).reason,'outside_automatic_window');assert.equal(f.sent.length,0);
+ assert.equal(f.s.prepare('SELECT COUNT(*) n FROM crm_sync_state').get().n,0);
 });

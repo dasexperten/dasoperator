@@ -4,6 +4,7 @@
 // Conversation text stays in memory; only status and ids are persisted.
 import {asksRefundNumber,REFUND_ANSWER} from './diana-refund.mjs';
 import {sendProactive} from './diana-direct-notice.mjs';
+import {standardReplyWindowOpen} from './diana-direct-deliver.mjs';
 import {ownerSaidGold,markOwnerGold} from './ugc-owner-gold.mjs';
 const PAGE='1697038263872226', BRAND='17841466350261166';
 const GRAPH='https://graph.facebook.com/v21.0/';
@@ -66,7 +67,18 @@ export async function runRoundCreator({env,runId,person,token,infer,prepareConte
   else if(now-Date.parse(lastOut.created_time)<20*HOUR)return{status:'skipped',reason:'written_recently'};
   // Owner 2026-11-18 (K4): every reminder only 10:00–21:00 Moscow; the 06:00 Yerevan round answers, it does not remind.
   if(!unanswered){const msk=new Date(now+3*HOUR).getUTCHours();if(msk<10||msk>=21)return{status:'skipped',reason:'outside_reminder_hours'};}
-  if(now-Date.parse(lastIn.created_time)>7*DAY)return{status:'skipped',reason:'outside_instagram_window'};
+  if(now-Date.parse(lastIn.created_time)>(unanswered?7:30)*DAY)return{status:'skipped',reason:'outside_instagram_window'};
+  // 2026-12-25: past 24 hours Instagram refuses an automatic message, and since 06.12 every such reminder was
+  // lost as «unknown». It now waits in the browser queue, once per creator; five days between reminders (C02).
+  const handle=String(person.normalized_handle??lastIn.from.username??'').toLowerCase().replace(/^@/,'');
+  const browser=!standardReplyWindowOpen(lastIn.created_time,now);
+  const queueKey='browser_queue:'+handle;
+  if(!browser)await env.DB.prepare("DELETE FROM crm_sync_state WHERE key=?1 AND json_valid(value) AND json_extract(value,'$.kind')='round_reminder'").bind(queueKey).run(); // she has written since: the waiting reminder is stale
+  if(browser&&!unanswered){
+    if(!/^[a-z0-9_.]{1,40}$/.test(handle))return{status:'skipped',reason:'outside_automatic_window'};
+    if(await env.DB.prepare('SELECT 1 AS x FROM crm_sync_state WHERE key=?1').bind(queueKey).first())return{status:'skipped',reason:'already_in_browser_queue'};
+    if(now-Date.parse(lastOut.created_time)<5*DAY)return{status:'skipped',reason:'reminder_not_due'};
+  }
   const payouts=(await env.DB.prepare('SELECT status,amount_minor,paid_at FROM ugc_payouts WHERE creator_id=?1 ORDER BY created_at DESC LIMIT 3').bind(person.id).all()).results??[];
   const context=await prepareContext({task:JSON.stringify({task:'round',stage:person.lifecycle_stage}),githubToken:env.GITHUB_TOKEN,infer});
   const history=messages.map(m=>({direction:ours(m)?'out':'in',text:String(m.message??''),at:m.created_time}));
@@ -91,8 +103,17 @@ export async function runRoundCreator({env,runId,person,token,infer,prepareConte
   }
   const reply=String(d?.reply??'').trim();
   if(d?.action!=='send'||!reply||reply.length>600)return{status:'pending',reason:'round_reply_invalid'};
+  // Her own unanswered message goes to the Owner's hand-reply alert, not to a queue it could wait in unseen.
+  if(browser&&unanswered)return{status:'skipped',reason:'outside_automatic_window'};
   const claim=await env.DB.prepare('INSERT INTO crm_sync_state(key,value,updated_at) VALUES(?1,?2,?3) ON CONFLICT(key) DO NOTHING').bind(key,JSON.stringify({status:'claimed',at:now}),now).run();
   if(!claim?.meta?.changes)return{status:'skipped',reason:'already_done_this_round'};
+  if(browser){
+    const queued=await env.DB.prepare('INSERT INTO crm_sync_state(key,value,updated_at) VALUES(?1,?2,?3) ON CONFLICT(key) DO NOTHING')
+      .bind(queueKey,JSON.stringify({handle,kind:'round_reminder',items:[{text:reply.replace(/\s*\n+\s*/g,' ')}],queued_at:new Date(now).toISOString()}),now).run();
+    const status=queued?.meta?.changes?'queued_browser':'skipped';
+    await env.DB.prepare('UPDATE crm_sync_state SET value=?2,updated_at=?3 WHERE key=?1').bind(key,JSON.stringify({status,at:now,core:context.receipt?.core??null}),Date.now()).run();
+    return queued?.meta?.changes?{status:'queued',reason:'round_reminder_queued'}:{status:'skipped',reason:'already_in_browser_queue'};
+  }
   const sent=await sendProactive(fetchImpl,page.access_token,String(lastIn.from.id),reply);
   await env.DB.prepare('UPDATE crm_sync_state SET value=?2,updated_at=?3 WHERE key=?1').bind(key,JSON.stringify(sent?{status:'verified',outgoing_id:sent,at:now,core:context.receipt?.core??null}:{status:'unknown',at:now,core:context.receipt?.core??null}),Date.now()).run();
   // The round answered her message: Diana Direct's alarm for it is closed, so she is not answered twice.

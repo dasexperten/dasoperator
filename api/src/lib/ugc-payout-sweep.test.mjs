@@ -47,8 +47,8 @@ function fixture(t, options = {}) {
       if (sql.includes('WHERE id IN')) return { results: f.registry };
       if (sql.includes('SELECT konsol_payment_id')) return { results: [] };
       if (sql.includes("SELECT id FROM ugc_payouts WHERE status='sent'")) return { results: f.pending.map(id => ({ id })) };
-      if (sql.includes("SELECT * FROM ugc_payouts WHERE status='paid'")) return { results: f.paid.map(row) };
-      if (sql.includes("SELECT * FROM ugc_payouts WHERE status='failed'")) return { results: f.failed.map(row) };
+      if (sql.includes("SELECT * FROM ugc_payouts WHERE status='paid'")) return { results: f.paid.filter(id => !(f.vk?.includes(id) && sql.includes("COALESCE(platform,'instagram')='instagram'"))).map(row) };
+      if (sql.includes("SELECT * FROM ugc_payouts WHERE status='failed'")) return { results: f.failed.filter(id => !(f.vk?.includes(id) && sql.includes("COALESCE(platform,'instagram')='instagram'"))).map(row) };
       if (sql.includes('SELECT p.id, p.handle, p.paid_at FROM ugc_payouts p')) return { results: [] };
       if (sql.includes('SELECT p.id, p.handle')) { if (f.reminderError) throw f.reminderError; return { results: [] }; }
       if (sql.includes('video_round_261103')) return { results: [] };
@@ -125,4 +125,8 @@ test('video reminders are queued only from five full days after the most recent 
   await overdueVideoReminders(env,Date.parse('2026-11-10T00:00:00.000Z'));
   assert.deepEqual(captured.sort(),['b','c']); db.close();
 });
-
+test('2026-12-25: a VK payout never enters the Instagram notice path and does not fail the sweep', async t => {
+  const f = fixture(t, { paid: ['vk-paid', 'ig-paid'], failed: ['vk-failed'], vk: ['vk-paid', 'vk-failed'] });
+  await ugcPayoutSweep(f.env);
+  assert.deepEqual(f.queued, ['ig-paid']);
+});

@@ -114,6 +114,9 @@ jobs:
       - name: Install API dependencies for internal route integration tests
         run: npm ci --workspace api --ignore-scripts --no-audit --no-fund
 
+      - name: Test Ozon ad stock guard on the real stock schema
+        run: node --test api/src/lib/ozon-perf-stock-guard.test.mjs
+
       - name: Test mail delivery, Owner BCC, archive and idempotency
         run: |
           node api/scripts/test-mail-attachments.mjs

@@ -1,7 +1,10 @@
 import type { Env } from '../types';
 
 export const LOW_STOCK_THRESHOLD = 30;
-export const MAX_STOCK_AGE_SEC = 8 * 3600;
+// Ozon stocks are written once a day at 20:30 UTC and the guard runs at 04:30 UTC,
+// so a healthy snapshot is just over 8 hours old. 12 hours leaves room for a late
+// start and still rejects the previous day's snapshot (32 hours old).
+export const MAX_STOCK_AGE_SEC = 12 * 3600;
 
 const OZON_SELLER_BASE = 'https://api-seller.ozon.ru';
 const OZON_PERF_BASE = 'https://api-performance.ozon.ru';
@@ -44,6 +47,12 @@ export interface StockGuardReport {
   paused: Array<{ campaignId: string; sku: string; offerId: string; freeStock: number }>;
   restored: Array<{ campaignId: string; sku: string; offerId: string; freeStock: number }>;
   errors: string[];
+}
+
+/** A skipped or partly failed run is a failure, never a recovery. */
+export function assertGuardCompleted(report: StockGuardReport): void {
+  if (report.skipped) throw new Error(`Stock guard skipped: ${report.skipped}`);
+  if (report.errors.length > 0) throw new Error(`Stock guard incomplete: ${report.errors.join('; ')}`);
 }
 
 async function ensureGuardTable(db: D1Database, nowSec: number): Promise<void> {
@@ -147,7 +156,7 @@ export async function runOzonPerfStockGuard(
   const stockRows = await env.DB.prepare(
     `SELECT offer_id, product_id,
             MAX(0, COALESCE(fbo_available, 0) - COALESCE(fbo_reserved, 0))
-            + MAX(0, COALESCE(fbs_available, 0) - COALESCE(fbs_reserved, 0)) AS free_stock,
+            + MAX(0, COALESCE(fbs_available, 0)) AS free_stock,
             synced_at
      FROM marketplace_stocks_ozon`
   ).all<{ offer_id: string; product_id: number; free_stock: number; synced_at: number }>();

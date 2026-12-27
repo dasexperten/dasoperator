@@ -47,7 +47,7 @@ export default erpWorker<Env>('erp-geo-snapshot', async (env, dry) => {
 
   try {
     const g = await runGscSnapshot(geo, { days: 8 });
-    const d = `${g.from}..${g.to} rows=${g.written ?? 0} days=${g.days ?? 0}`;
+    const d = `${g.from}..${g.to} rows=${g.written ?? 0} days=${g.days ?? 0}${g.full?.length ? ` cut=${g.full.join(', ')}` : ''}`;
     rows += Number(g.written ?? 0);
     notes.push(`gsc ${d}`);
     await logHalf(env.GEO_DB, 'gsc', true, d);

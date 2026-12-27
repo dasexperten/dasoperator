@@ -103,7 +103,7 @@ jobs:
         run: node --test api/diana-native-claude/*.test.mjs
 
       - name: Test cron-expect
-        run: node --test api/src/lib/cron-expect.test.mjs workers/erp-site-sales-rebuild/src/index.test.mjs
+        run: node --test api/src/lib/cron-expect.test.mjs workers/erp-site-sales-rebuild/src/index.test.mjs workers/_geo/gsc.test.mjs
 
       - name: Test shipment receipt requirement
         run: node --test api/src/auto-delivery.test.mjs

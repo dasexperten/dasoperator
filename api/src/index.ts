@@ -169,7 +169,7 @@ app.post('/internal/ru-stock-context', async (c) => {
 // =============================================================================
 // LLM diagnostic — verifies which provider actually serves traffic.
 // GET /api/_llm-diag?model=pro|flash&prefer=auto|anthropic|deepseek
-//   model:  pro=Sonnet 4.6 (default) | flash=Haiku 4.5
+//   model:  pro (default) | flash; Claude is Sonnet on the shared runner for both
 //   prefer: auto=Anthropic→DeepSeek fallback (default)
 //           anthropic=pin Anthropic, no fallback
 //           deepseek=skip Anthropic, force DeepSeek
@@ -197,7 +197,7 @@ app.get('/api/_llm-diag', async (c) => {
       sample_text: r.text.slice(0, 60),
       tokens: r.usage,
       providers_configured: {
-        anthropic_oauth: !!c.env.CLAUDE_CODE_OAUTH_TOKEN,
+        claude_runner: !!c.env.DIANA_CLAUDE,
         deepseek: !!c.env.DEEPSEEK_API_KEY,
       },
     });
@@ -208,7 +208,7 @@ app.get('/api/_llm-diag', async (c) => {
       error: String(e?.message ?? e),
       latency_ms: Date.now() - t0,
       providers_configured: {
-        anthropic_oauth: !!c.env.CLAUDE_CODE_OAUTH_TOKEN,
+        claude_runner: !!c.env.DIANA_CLAUDE,
         deepseek: !!c.env.DEEPSEEK_API_KEY,
       },
     }, 500);

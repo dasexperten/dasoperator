@@ -52,6 +52,19 @@ test('bad input is refused before the CLI starts', () => {
   assert.throws(() => prepare({requestId: 'a', operation: 'reply', messages: [{role: 'user', content: 'x'}], schema: {type: 'object', properties: {a: {type: 'string'}}, required: ['a']}}), /schema/);
 });
 
+test('an ERP request keeps its own words and may carry a PDF; no other operation may', () => {
+  const data = Buffer.from('%PDF-1.4 fixture').toString('base64');
+  const messages = [{role: 'system', content: 'Read the invoice.'}, {role: 'user', content: 'Total?', documents: [{mediaType: 'application/pdf', data}]}];
+  const task = prepare({requestId: 'e1', operation: 'erp', messages});
+  assert.match(task.systemText, /Das Experten ERP[^]*Read the invoice\./);
+  assert.doesNotMatch(task.systemText, /Diana/);
+  assert.deepEqual(JSON.parse(task.input).message.content, [{type: 'text', text: 'Total?'},
+    {type: 'document', source: {type: 'base64', media_type: 'application/pdf', data}}]);
+  assert.throws(() => prepare({requestId: 'e2', operation: 'reply', messages}), /invalid_document/);
+  const fake = [{role: 'user', content: 'x', documents: [{mediaType: 'application/pdf', data: 'AAAA'}]}];
+  assert.throws(() => prepare({requestId: 'e3', operation: 'erp', messages: fake}), /invalid_document/);
+});
+
 test('only the subscription token reaches the CLI environment', () => {
   process.env.ANTHROPIC_API_KEY = 'must-not-pass';
   process.env.ANTHROPIC_BASE_URL = 'https://elsewhere.invalid';

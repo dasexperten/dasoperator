@@ -16,7 +16,7 @@
 
 import type { Env } from '../types';
 import { findMatchingOperation, applyMatchToInbox } from './inbox-auto-match';
-import { callAnthropicRaw, MODEL_PRO as CLAUDE_SONNET } from './anthropic';
+import { callPro as callClaude } from './anthropic';
 import { callGeminiPdf } from './gemini';
 import { callPro } from './llm';
 import { createDailySaleFromYandexCsv } from './yandex-pay-sale';
@@ -807,31 +807,17 @@ The attached PDF is an invoice/УПД/счёт. Extract all fields per the schem
     }
   }
 
-  // FALLBACK: Claude Sonnet (OAuth) multimodal — only if Gemini unavailable/failed.
-  const token = env.CLAUDE_CODE_OAUTH_TOKEN;
-  if (!token) {
-    console.log('[inbox-cron] no Gemini result and CLAUDE_CODE_OAUTH_TOKEN not set; skipping');
+  // FALLBACK: Claude Sonnet (subscription runner) multimodal — only if Gemini unavailable/failed.
+  if (!env.DIANA_CLAUDE) {
+    console.log('[inbox-cron] no Gemini result and no Claude runner; skipping');
     return null;
   }
   try {
-    const data: any = await callAnthropicRaw({
-      oauthToken: token,
-      model: CLAUDE_SONNET,
-      maxTokens: 2500,
-      system: DEEPSEEK_PROMPT,
-      messages: [
-        {
-          role: 'user',
-          content: [
-            { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: b64 } },
-            { type: 'text', text: userMsg },
-          ],
-        },
-      ],
-    });
-    const textBlock = (data.content || []).find((b: any) => b.type === 'text');
-    if (!textBlock) return null;
-    return JSON.parse(stripFences(String(textBlock.text || '').trim()));
+    const r = await callClaude([
+      { role: 'system', content: DEEPSEEK_PROMPT },
+      { role: 'user', content: userMsg, documents: [{ mediaType: 'application/pdf', data: b64 }] },
+    ], { runner: env.DIANA_CLAUDE });
+    return JSON.parse(stripFences(r.text.trim()));
   } catch (e) {
     console.error('[inbox-cron:claude] error:', e);
     return null;

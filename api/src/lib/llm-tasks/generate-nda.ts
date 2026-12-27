@@ -36,7 +36,7 @@ export interface GenerateNdaInput {
   template: string;           // contents of selected nda template (R2)
   /**
    * Cloudflare Worker env binding — gives the LLM router access to both
-   * CLAUDE_CODE_OAUTH_TOKEN (primary, subscription quota) and
+   * DIANA_CLAUDE runner (primary, subscription quota) and
    * DEEPSEEK_API_KEY (fallback).
    */
   env: Env;

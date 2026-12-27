@@ -291,8 +291,8 @@ export async function analyzeDocumentWithClaude(
   env: Env,
   input: ClaudeAnalyzerInput
 ): Promise<ClaudeAnalysisResult> {
-  if (!env.CLAUDE_CODE_OAUTH_TOKEN && !env.DEEPSEEK_API_KEY) {
-    throw new Error('No LLM provider configured (need CLAUDE_CODE_OAUTH_TOKEN or DEEPSEEK_API_KEY) — required for document analysis');
+  if (!env.DIANA_CLAUDE && !env.DEEPSEEK_API_KEY) {
+    throw new Error('No LLM provider configured (need the Claude runner or DEEPSEEK_API_KEY) — required for document analysis');
   }
 
   const dir = await loadDirectoryContext(env);

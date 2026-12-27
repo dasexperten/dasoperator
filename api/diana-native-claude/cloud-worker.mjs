@@ -15,7 +15,9 @@ export class ClaudeDirectService extends WorkerEntrypoint {
     if (!isInference(request)) return response(404, 'not_found');
     // A new deploy gets a fresh container: a warm one never keeps serving old runner code.
     const version = this.env.CF_VERSION_METADATA?.id ?? 'unversioned';
-    return this.env.DIANA_CLAUDE.getByName(`diana-claude:${version}`).fetch(request);
+    // One container answers one request at a time. ERP work has its own, so it never makes Diana or a seat wait.
+    const lane = request.headers.get('X-Claude-Lane') === 'erp' ? 'erp-claude' : 'diana-claude';
+    return this.env.DIANA_CLAUDE.getByName(`${lane}:${version}`).fetch(request);
   }
 }
 

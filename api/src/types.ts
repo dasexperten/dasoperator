@@ -137,21 +137,15 @@ export interface Env {
   OPENROUTER_ERP?: string;
 
   // ⚠️ DEPRECATED (2026-05-28): no code path reads this anymore.
-  // The ERP's only Anthropic transport is OAuth (CLAUDE_CODE_OAUTH_TOKEN).
+  // The ERP's only Claude subscription route is the shared runner (DIANA_CLAUDE).
   // Pay-as-you-go Anthropic is intentionally NOT a fallback — DeepSeek V4-Pro
   // is the sole fallback, routed via api/src/lib/llm.ts. This field is kept
   // in the interface so that the Worker secret binding remains valid and
   // can be removed via Cloudflare dashboard at Aram's discretion.
   ANTHROPIC_API_KEY?: string;
 
-  // Claude Code OAuth token (sk-ant-oat01-*) — Max 20x subscription quota.
-  // PRIMARY (and only) Anthropic credential used by the ERP.
-  // Used by api/src/lib/anthropic.ts. Generated via `claude setup-token`,
-  // expires 1 year after issue (current token 2026-05-27 → 2027-05-27).
-  // ROTATION: re-run `claude setup-token` locally → put via
-  //   wrangler secret put CLAUDE_CODE_OAUTH_TOKEN
-  // → update /mnt/project/anthropic.md.
-  CLAUDE_CODE_OAUTH_TOKEN?: string;
+  // Owner 2026-12-27: the ERP reaches Claude only through the shared runner (DIANA_CLAUDE above).
+  // The Worker's old CLAUDE_CODE_OAUTH_TOKEN secret is no longer read by any code.
 
   // codex-bridge (hermes-vps): gpt-5.5 via ChatGPT-Plus OAuth for review reply
   // generation. Primary; DeepSeek is the fallback when the subscription quota

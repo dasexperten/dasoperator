@@ -8,11 +8,10 @@
 //   explicit prefer:'anthropic' (no current callers).
 //
 // ROUTING POLICY (2026-05-27, superseded):
-//   1. PRIMARY: Anthropic Sonnet (PRO) / Haiku (FLASH) via OAuth token
-//      from env.CLAUDE_CODE_OAUTH_TOKEN — counts against Max 20x subscription
-//      quota, not pay-as-you-go API credits.
+//   1. PRIMARY: Claude Sonnet (PRO and FLASH) on the Claude subscription
+//      through the shared runner env.DIANA_CLAUDE, never an API key.
 //   2. FALLBACK: DeepSeek V4-Pro via env.DEEPSEEK_API_KEY — kicks in when:
-//        a) CLAUDE_CODE_OAUTH_TOKEN is not configured on this Worker,
+//        a) the runner binding is not configured on this Worker,
 //        b) Anthropic call returns a hard failure (HTTP 429 rate limit,
 //           5xx server error, or any thrown exception).
 //
@@ -27,7 +26,7 @@
 // =============================================================================
 
 import type { Env } from '../types';
-import { callPro as anthropicPro, callFlash as anthropicFlash, callVisionSonnet } from './anthropic';
+import { callPro as claudeSonnet } from './anthropic';
 import { callPro as deepseekPro, callFlash as deepseekFlash } from './deepseek';
 import { callPro as qwenPro, callFlash as qwenFlash } from './qwen';
 import { callPro as openrouterPro, callFlash as openrouterFlash } from './openrouter';
@@ -56,7 +55,7 @@ function shouldFallbackOn(err: unknown): boolean {
   const msg = err instanceof Error ? err.message : String(err);
   // Fall back on rate limit, server error, auth issues, or any thrown error.
   // Empty content from Anthropic also falls back (different prompt sensitivity).
-  return /HTTP (4(?:00|01|03|29)|5\d\d)|empty content|refused the request|fetch failed|network/i.test(msg);
+  return /HTTP (4(?:00|01|03|09|13|29)|5\d\d)|empty content|refused the request|fetch failed|network/i.test(msg);
 }
 
 async function route(
@@ -67,11 +66,13 @@ async function route(
   if (messages.some((m) => m.images?.length)) throw new Error('Images require callVision; text-only fallback would lose the screenshot');
   const { env, maxTokens, temperature, prefer = 'deepseek' } = opts;
 
-  const anthropicAvailable = !!env.CLAUDE_CODE_OAUTH_TOKEN;
+  if (messages.some((m) => m.documents?.length)) throw new Error('PDF needs the Claude runner directly; a text-only fallback would lose the document');
+
+  const anthropicAvailable = !!env.DIANA_CLAUDE;
   const deepseekAvailable = !!env.DEEPSEEK_API_KEY;
 
   if (!anthropicAvailable && !deepseekAvailable) {
-    throw new Error('LLM router: no provider configured — both CLAUDE_CODE_OAUTH_TOKEN and DEEPSEEK_API_KEY are missing');
+    throw new Error('LLM router: no provider configured — both the Claude runner and DEEPSEEK_API_KEY are missing');
   }
 
   // Build opts objects without inserting `undefined` values — keeps the
@@ -81,10 +82,7 @@ async function route(
     ...(maxTokens !== undefined ? { maxTokens } : {}),
     ...(temperature !== undefined ? { temperature } : {}),
   };
-  const anOpts = {
-    oauthToken: env.CLAUDE_CODE_OAUTH_TOKEN ?? '',
-    ...(maxTokens !== undefined ? { maxTokens } : {}),
-  };
+  const anOpts = { runner: env.DIANA_CLAUDE };
 
   // Caller pinned OpenRouter (Anthropic models via OpenRouter — used when the
   // direct OAuth bridge is flaky/times out for a given call site, e.g. long
@@ -140,16 +138,12 @@ async function route(
 
   // Caller pinned Anthropic — no fallback.
   if (prefer === 'anthropic') {
-    return variant === 'pro'
-      ? await anthropicPro(messages, anOpts)
-      : await anthropicFlash(messages, anOpts);
+    return await claudeSonnet(messages, anOpts);
   }
 
   // AUTO: try Anthropic first, fall back to DeepSeek on hard failures.
   try {
-    return variant === 'pro'
-      ? await anthropicPro(messages, anOpts)
-      : await anthropicFlash(messages, anOpts);
+    return await claudeSonnet(messages, anOpts);
   } catch (err) {
     if (!deepseekAvailable || !shouldFallbackOn(err)) {
       throw err;
@@ -175,7 +169,7 @@ export async function callPro(
 }
 
 // =============================================================================
-// FLASH — Haiku 5.5 (primary) / DeepSeek V4-Pro (fallback).
+// FLASH — Sonnet on the runner (primary) / DeepSeek V4-Pro (fallback).
 // Use for classification, parsing, short summaries, light reasoning.
 // =============================================================================
 export async function callFlash(
@@ -189,8 +183,8 @@ export async function callFlash(
 export async function callVision(messages: ChatMessage[], opts: LlmCallOptions): Promise<LlmResult> {
   if (!messages.some((m) => m.images?.length)) throw new Error('Vision request has no images');
   const shared = { maxTokens: opts.maxTokens ?? 1400 };
-  if (opts.env.CLAUDE_CODE_OAUTH_TOKEN) {
-    try { return await callVisionSonnet(messages, { oauthToken: opts.env.CLAUDE_CODE_OAUTH_TOKEN, ...shared }); }
+  if (opts.env.DIANA_CLAUDE) {
+    try { return await claudeSonnet(messages, { runner: opts.env.DIANA_CLAUDE }); }
     catch { if (!opts.env.OPENROUTER_ERP) throw new Error('Vision provider unavailable'); }
   }
   if (opts.env.OPENROUTER_ERP) return openrouterPro(messages, { apiKey: opts.env.OPENROUTER_ERP, ...shared });

@@ -210,8 +210,8 @@ export interface Draft {
 }
 
 export async function draftReply(env: Env, fb: any, _model = DEFAULT_MODEL): Promise<Draft> {
-  if (!env.CLAUDE_CODE_OAUTH_TOKEN && !env.DEEPSEEK_API_KEY) {
-    throw new Error('No LLM provider configured (need CLAUDE_CODE_OAUTH_TOKEN or DEEPSEEK_API_KEY)');
+  if (!env.DIANA_CLAUDE && !env.DEEPSEEK_API_KEY) {
+    throw new Error('No LLM provider configured (need the Claude runner or DEEPSEEK_API_KEY)');
   }
   const userBody = formatFeedback(fb);
   // Primary: Anthropic Sonnet 4.6 via OAuth (subscription quota).
@@ -244,8 +244,8 @@ export async function draftReply(env: Env, fb: any, _model = DEFAULT_MODEL): Pro
 // llm router actually serves Sonnet 4.6 with DeepSeek as fallback.
 // =============================================================================
 export async function draftReplyDeepSeek(env: Env, fb: any): Promise<Draft> {
-  if (!env.CLAUDE_CODE_OAUTH_TOKEN && !env.DEEPSEEK_API_KEY) {
-    throw new Error('No LLM provider configured (need CLAUDE_CODE_OAUTH_TOKEN or DEEPSEEK_API_KEY)');
+  if (!env.DIANA_CLAUDE && !env.DEEPSEEK_API_KEY) {
+    throw new Error('No LLM provider configured (need the Claude runner or DEEPSEEK_API_KEY)');
   }
   const userBody = formatFeedback(fb);
   const r = await callPro(
@@ -271,7 +271,7 @@ export async function draftReplyDeepSeek(env: Env, fb: any): Promise<Draft> {
 // Returns true if reply is safe, false (with reason) if it should be held.
 // =============================================================================
 export async function safetyCheck(env: Env, draft: string, fb: any): Promise<{ safe: boolean; reason?: string }> {
-  if (!env.CLAUDE_CODE_OAUTH_TOKEN && !env.DEEPSEEK_API_KEY) return { safe: true };
+  if (!env.DIANA_CLAUDE && !env.DEEPSEEK_API_KEY) return { safe: true };
 
   const checkPrompt = `Проверь готовый ответ Das Experten на негативный отзыв перед публикацией.
 

@@ -45,7 +45,7 @@ export async function suggestRuleFromAssignment(
     } | null;
   }
 ): Promise<RuleSuggestion | null> {
-  if (!env.CLAUDE_CODE_OAUTH_TOKEN && !env.DEEPSEEK_API_KEY) {
+  if (!env.DIANA_CLAUDE && !env.DEEPSEEK_API_KEY) {
     // Fallback: deterministic rule without LLM
     return fallbackSuggestion(context);
   }

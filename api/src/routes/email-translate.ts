@@ -3,10 +3,10 @@
 // "Перевести" button in the Emailer. This is the endpoint behind it.
 //
 // MODEL POLICY (Owner, explicit): Sonnet — and Sonnet on the retry too.
-//   1st attempt : prefer 'anthropic'  → claude-sonnet-5-6 over the Max 20x
-//                 OAuth bridge (subscription quota, not pay-as-you-go).
+//   1st attempt : prefer 'anthropic'  → Sonnet on the Claude subscription
+//                 through the shared runner (never an API key).
 //   2nd attempt : prefer 'openrouter' → the SAME Sonnet through OPENROUTER_ERP,
-//                 used when the direct OAuth bridge is flaky.
+//                 used when the runner is busy or down.
 //   There is deliberately NO DeepSeek fallback here. The router's default is
 //   DeepSeek; a translation that silently downgraded would be a different
 //   product than the one the Owner asked for.

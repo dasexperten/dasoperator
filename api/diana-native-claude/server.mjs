@@ -4,7 +4,7 @@ import { createServer } from 'node:http';
 const MAX_REQUEST_BYTES = 34 * 1024 * 1024;
 const INPUT_ERRORS = new Set([
   'native_invalid_request_id', 'native_invalid_operation', 'native_invalid_messages',
-  'native_invalid_image', 'native_invalid_schema', 'native_input_limit',
+  'native_invalid_image', 'native_invalid_document', 'native_invalid_schema', 'native_input_limit',
 ]);
 const UNAVAILABLE = new Set(['native_subscription_required', 'native_subscription_limit']);
 

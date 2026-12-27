@@ -149,7 +149,7 @@ export function readStockSheet(grid: unknown[][]): ModelRow[] | null {
 /** Recognition always uses a model; comparing its counts with the book does not. */
 export interface InventoryReading { out: ModelOut; skipped: string[]; model: string }
 export async function readInventoryLetter(
-  env: Pick<Env, 'DB' | 'DEEPSEEK_API_KEY' | 'CLAUDE_CODE_OAUTH_TOKEN'> & Partial<Pick<Env, 'DIANA_SUBSCRIPTION'>>,
+  env: Pick<Env, 'DB' | 'DEEPSEEK_API_KEY' | 'DIANA_CLAUDE'> & Partial<Pick<Env, 'DIANA_SUBSCRIPTION'>>,
   l: InventoryLetter,
 ): Promise<InventoryReading | { empty: true; skipped: string[] }> {
   const { text, skipped } = letterText(l);
@@ -176,8 +176,7 @@ export async function readInventoryLetter(
   const messages = [{ role: 'system' as const, content: system }, { role: 'user' as const, content: user }];
   const providers = [
     { model: 'gpt-6.1-terra', run: () => subscriptionInfer(env, 'context')(messages, { model: 'gpt-6.1-terra' }) },
-    { model: CLAUDE_SONNET, run: () => callSonnet(messages,
-      { oauthToken: env.CLAUDE_CODE_OAUTH_TOKEN ?? '', maxTokens: 16000 }) },
+    { model: CLAUDE_SONNET, run: () => callSonnet(messages, { runner: env.DIANA_CLAUDE }) },
     { model: 'deepseek-v4-pro', run: () => callPro(messages,
       { apiKey: env.DEEPSEEK_API_KEY ?? '', maxTokens: 16000, temperature: 0, jsonMode: true }) },
   ];

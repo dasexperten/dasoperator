@@ -150,8 +150,8 @@ async function deepseekChat(env: Env, system: string, user: string, maxTokens: n
 }
 
 async function callDeepSeek(env: Env, system: string, user: string, maxTokens: number, temp = 0.3): Promise<{ text: string; tokensIn: number; tokensOut: number }> {
-  if (!env.CLAUDE_CODE_OAUTH_TOKEN && !env.DEEPSEEK_API_KEY) {
-    throw new Error('No LLM provider configured (need CLAUDE_CODE_OAUTH_TOKEN or DEEPSEEK_API_KEY)');
+  if (!env.DIANA_CLAUDE && !env.DEEPSEEK_API_KEY) {
+    throw new Error('No LLM provider configured (need the Claude runner or DEEPSEEK_API_KEY)');
   }
   const r = await callPro(
     [

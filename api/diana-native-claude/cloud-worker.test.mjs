@@ -27,6 +27,17 @@ test('only the private service binding reaches inference; missing secrets never 
   assert.equal((await new DianaClaudeContainer(ctx, {CLAUDE_CODE_OAUTH_TOKEN: token}).fetch(request())).status, 503);
 });
 
+test('ERP work gets its own container; any other lane name stays in the shared one', async () => {
+  const names = [];
+  const service = new ClaudeDirectService({}, {CF_VERSION_METADATA: {id: 'v7'}, DIANA_CLAUDE: {getByName(name) { names.push(name); return {fetch: () => new Response(null, {status: 204})}; }}});
+  for (const lane of ['erp', 'other']) {
+    const call = request();
+    call.headers.set('X-Claude-Lane', lane);
+    await service.fetch(call);
+  }
+  assert.deepEqual(names, ['erp-claude:v7', 'diana-claude:v7']);
+});
+
 test('a cold start passes the token and key from Worker secrets and forwards the inference', async () => {
   let started;
   const container = {

@@ -11,11 +11,16 @@ await build({entryPoints:[fileURLToPath(new URL('./llm.ts',import.meta.url))],ou
 const {callVision,callPro}=await import(pathToFileURL(outfile));rmSync(dir,{recursive:true});
 const messages=[{role:'system',content:'Read the screenshot.'},{role:'user',content:'Basket',images:[{mediaType:'image/png',data:'fixture',label:'Screenshot at time'}]}];
 async function fakeFetch(fn,run){const orig=globalThis.fetch;globalThis.fetch=fn;try{return await run();}finally{globalThis.fetch=orig;}}
-test('Anthropic receives image blocks rather than attachment placeholders',async()=>{
- await fakeFetch(async(url,init)=>{assert.match(url,/api.anthropic.com/);const b=JSON.parse(init.body);assert.deepEqual(b.messages[0].content.at(-1),{type:'image',source:{type:'base64',media_type:'image/png',data:'fixture'}});assert.match(b.messages[0].content[1].text,/Screenshot/);return Response.json({content:[{type:'text',text:'Read'}],usage:{input_tokens:1,output_tokens:1}});},async()=>{assert.equal((await callVision(messages,{env:{CLAUDE_CODE_OAUTH_TOKEN:'sk-ant-oat-test'}})).text,'Read');});
+const runner=reply=>{const calls=[];return {calls,fetch:async(_url,init)=>{const body=JSON.parse(init.body);calls.push(body);return reply(body);}};};
+test('the Claude runner receives the images themselves rather than attachment placeholders',async()=>{
+ const r=runner(b=>Response.json({text:'Read',receipt:{transport:'claude-code-native',auth:'subscription',model:'claude-sonnet-5-6',requestId:b.requestId,operation:b.operation}}));
+ assert.equal((await callVision(messages,{env:{DIANA_CLAUDE:r}})).text,'Read');
+ assert.deepEqual(r.calls[0].messages[1].images,messages[1].images);
 });
 test('fallback preserves the actual image on a vision-capable model',async()=>{
- const urls=[];await fakeFetch(async(url,init)=>{urls.push(url);if(url.includes('anthropic.com'))return new Response('',{status:503});const b=JSON.parse(init.body);assert.match(url,/openrouter.ai/);assert.match(b.model,/claude-sonnet/);assert.equal(b.messages[1].content.at(-1).image_url.url,'data:image/png;base64,fixture');return Response.json({choices:[{message:{content:'Read'}}]});},async()=>{assert.equal((await callVision(messages,{env:{CLAUDE_CODE_OAUTH_TOKEN:'sk-ant-oat-test',OPENROUTER_ERP:'test'}})).provider,'openrouter');assert.equal(urls.length,3); /* Sonnet 5.6, then 5.5, then OpenRouter */});
+ const r=runner(()=>Response.json({error:'native_subscription_limit'},{status:503})),urls=[];
+ await fakeFetch(async(url,init)=>{urls.push(url);const b=JSON.parse(init.body);assert.match(b.model,/claude-sonnet/);assert.equal(b.messages[1].content.at(-1).image_url.url,'data:image/png;base64,fixture');return Response.json({choices:[{message:{content:'Read'}}]});},async()=>{assert.equal((await callVision(messages,{env:{DIANA_CLAUDE:r,OPENROUTER_ERP:'test'}})).provider,'openrouter');});
+ assert.equal(r.calls.length,1);assert.equal(urls.length,1);assert.match(urls[0],/openrouter.ai/);
 });
 test('images cannot silently fall through to a text-only provider',async()=>{
  await assert.rejects(callPro(messages,{env:{DEEPSEEK_API_KEY:'test'}}),/callVision/);

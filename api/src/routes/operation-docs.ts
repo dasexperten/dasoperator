@@ -398,8 +398,8 @@ operationDocs.post('/upload-to-pipeline', async (c) => {
     return fail(c, 422, [{ code: 'unreadable', message: 'Could not read text from file' }]);
   }
 
-  if (!c.env.CLAUDE_CODE_OAUTH_TOKEN && !c.env.DEEPSEEK_API_KEY) {
-    return fail(c, 500, [{ code: 'no_llm', message: 'No LLM provider configured (need CLAUDE_CODE_OAUTH_TOKEN or DEEPSEEK_API_KEY)' }]);
+  if (!c.env.DIANA_CLAUDE && !c.env.DEEPSEEK_API_KEY) {
+    return fail(c, 500, [{ code: 'no_llm', message: 'No LLM provider configured (need the Claude runner or DEEPSEEK_API_KEY)' }]);
   }
 
   // Claude analyzes the document with full Das Experten directory context.

@@ -20,7 +20,7 @@ const WB_BASE = 'https://feedbacks-api.wildberries.ru';
 // All LLM calls in this file now route through api/src/lib/llm.ts (Anthropic
 // OAuth subscription → DeepSeek V4-Pro fallback). Pay-as-you-go Anthropic
 // is intentionally NOT a fallback — see ARCHITECTURE_DECISION_2026-05-28.
-const DEFAULT_MODEL = 'claude-sonnet-4-6';
+const DEFAULT_MODEL = 'claude-sonnet-5-6';
 const REPLY_MAX_CHARS = 900;
 
 // =============================================================================

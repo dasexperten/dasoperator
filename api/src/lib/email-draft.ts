@@ -1,6 +1,7 @@
-// Reply engine: Nemotron analyzes (on the distilled canon) -> Opus 4.8 writes.
+// Reply engine: Nemotron analyzes (on the distilled canon) -> Opus 5.6 writes.
 // Produces a draft only. Sending stays with the emailer skill.
 import type { Env } from '../types';
+import { callWriter } from './openrouter';
 
 let CANON_CACHE = '';
 export function clearCanonCache() { CANON_CACHE = ''; }
@@ -29,16 +30,11 @@ async function nemotron(env: Env, sys: string, usr: string): Promise<string> {
 }
 
 async function opus(env: Env, sys: string, usr: string): Promise<string> {
-  // Opus 4.8 via OpenRouter (Anthropic direct key is stale) — ERP contour.
-  const r = await fetch('https://openrouter.ai/api/v1/chat/completions', {
-    method: 'POST',
-    headers: { 'Authorization': `Bearer ${env.OPENROUTER_ERP}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ model: 'anthropic/claude-opus-4.8', max_tokens: 1600, temperature: 0.3,
-      messages: [{ role: 'system', content: sys }, { role: 'user', content: usr }] }),
-    signal: AbortSignal.timeout(180_000),
-  });
-  const j = await r.json<any>();
-  return (j?.choices?.[0]?.message?.content) || (j?.error ? `[opus error: ${j.error?.message}]` : '');
+  // Opus 5.6 via OpenRouter — ERP contour. A failure throws and the route answers 502:
+  // an error text must never be saved as a draft letter.
+  const r = await callWriter([{ role: 'system', content: sys }, { role: 'user', content: usr }],
+    { apiKey: env.OPENROUTER_ERP ?? '', maxTokens: 1600, effort: 'medium' });
+  return r.text;
 }
 
 const ANALYST_SYS = 'Ты Nemotron — аналитический слой email-агента Арама (Das Experten, oral care). Тебе дают КАНОН (классификация + playbook-и из реальной почты) и входящее письмо. Выдай СТРОГО компактный JSON-бриф: {"group":"","route":"","key_facts":"","must":"","avoid":"","outline":""}. Без рассуждений.';

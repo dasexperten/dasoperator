@@ -19,19 +19,19 @@
 // qwen.ts) so it can be dropped straight into the ./llm.ts router.
 // =============================================================================
 
-import type { ChatMessage, LlmResult } from './anthropic';
+import { DEFAULT_EFFORT, THINKING_ROOM, type ChatMessage, type ClaudeEffort, type LlmResult } from './anthropic';
 
 const OPENROUTER_URL = 'https://openrouter.ai/api/v1/chat/completions';
 
-// Verified live against OpenRouter 2026-07-06 — resolves to
-// anthropic/claude-4.6-sonnet-20260217 via Amazon Bedrock.
-const MODEL_PRO = 'anthropic/claude-sonnet-4.6';
-const MODEL_FLASH = 'anthropic/claude-haiku-4.5';
+// Listed on OpenRouter 2026-12-27; none of the three accepts temperature.
+const MODEL_PRO = 'anthropic/claude-sonnet-5.6';
+const MODEL_FLASH = 'anthropic/claude-haiku-5.5';
+const MODEL_WRITER = 'anthropic/claude-opus-5.6';
 
 export interface OpenRouterCallOptions {
   apiKey: string;
   maxTokens?: number;
-  temperature?: number;
+  effort?: ClaudeEffort;
 }
 
 async function call(
@@ -54,8 +54,9 @@ async function call(
       messages: messages.map(({ role, content, images }) => ({ role, content: images?.length
         ? [{ type: 'text', text: content }, ...images.flatMap((image) => [...(image.label ? [{ type: 'text', text: image.label }] : []), { type: 'image_url', image_url: { url: `data:${image.mediaType};base64,${image.data}` } }])]
         : content })),
-      max_tokens: opts.maxTokens ?? 8000,
-      temperature: opts.temperature ?? 0.3,
+      // Thinking counts toward max_tokens: see THINKING_ROOM in ./anthropic.ts.
+      max_tokens: (opts.maxTokens ?? 8000) + THINKING_ROOM,
+      reasoning: { effort: opts.effort ?? DEFAULT_EFFORT },
     }),
     // OpenRouter can take a while on long extraction prompts; keep this well
     // under any upstream edge timeout so we get a real error, not a hang.
@@ -68,6 +69,9 @@ async function call(
   }
 
   const data = await res.json<any>();
+  if (data?.choices?.[0]?.finish_reason === 'content_filter' || data?.choices?.[0]?.native_finish_reason === 'refusal') {
+    throw new Error(`OpenRouter ${model} refused the request`);
+  }
   const text = data?.choices?.[0]?.message?.content;
   if (!text) {
     throw new Error(
@@ -89,6 +93,11 @@ async function call(
 
 export async function callPro(messages: ChatMessage[], opts: OpenRouterCallOptions): Promise<LlmResult> {
   return call(MODEL_PRO, messages, opts);
+}
+
+/** Opus — letters written in the Owner's voice (email-draft.ts). */
+export async function callWriter(messages: ChatMessage[], opts: OpenRouterCallOptions): Promise<LlmResult> {
+  return call(MODEL_WRITER, messages, opts);
 }
 
 export async function callFlash(messages: ChatMessage[], opts: OpenRouterCallOptions): Promise<LlmResult> {

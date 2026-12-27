@@ -131,7 +131,7 @@ jobs:
         run: node --test api/src/routes/cron-runs.test.mjs workers/_shared/run.test.mjs workers/_shared/run-journal.test.mjs workers/_shared/run-slot.test.mjs api/src/lib/erp-cron-failures.test.mjs api/src/scheduled-strict.test.mjs api/src/lib/crm-website-poll.test.mjs
 
       - name: Test inventory JSON and delivery business outcomes
-        run: node --test api/src/lib/inventory-mail.test.mjs api/src/lib/site-order-sync.test.mjs api/src/lib/deepseek.test.mjs api/src/auto-delivery.test.mjs
+        run: node --test api/src/lib/claude-models.test.mjs api/src/lib/llm-vision.test.mjs api/src/lib/inventory-mail.test.mjs api/src/lib/site-order-sync.test.mjs api/src/lib/deepseek.test.mjs api/src/auto-delivery.test.mjs
 
       - name: Test F4 invoice identity, money units, file links and idempotency
         run: |

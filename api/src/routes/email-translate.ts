@@ -3,7 +3,7 @@
 // "Перевести" button in the Emailer. This is the endpoint behind it.
 //
 // MODEL POLICY (Owner, explicit): Sonnet — and Sonnet on the retry too.
-//   1st attempt : prefer 'anthropic'  → claude-sonnet-4-6 over the Max 20x
+//   1st attempt : prefer 'anthropic'  → claude-sonnet-5-6 over the Max 20x
 //                 OAuth bridge (subscription quota, not pay-as-you-go).
 //   2nd attempt : prefer 'openrouter' → the SAME Sonnet through OPENROUTER_ERP,
 //                 used when the direct OAuth bridge is flaky.

@@ -16,7 +16,7 @@ import { z } from 'zod';
 import { archiveEmail } from './inbox-archive';
 import type { Env } from '../types';
 import { callPro } from './deepseek';
-import { callPro as callSonnet } from './anthropic';
+import { callPro as callSonnet, MODEL_PRO as CLAUDE_SONNET } from './anthropic';
 import { subscriptionInfer } from './diana-subscription.mjs';
 import { sendOwnerTelegram } from './owner-telegram';
 
@@ -176,8 +176,8 @@ export async function readInventoryLetter(
   const messages = [{ role: 'system' as const, content: system }, { role: 'user' as const, content: user }];
   const providers = [
     { model: 'gpt-6.1-terra', run: () => subscriptionInfer(env, 'context')(messages, { model: 'gpt-6.1-terra' }) },
-    { model: 'claude-sonnet-4-6', run: () => callSonnet(messages,
-      { oauthToken: env.CLAUDE_CODE_OAUTH_TOKEN ?? '', maxTokens: 16000, temperature: 0 }) },
+    { model: CLAUDE_SONNET, run: () => callSonnet(messages,
+      { oauthToken: env.CLAUDE_CODE_OAUTH_TOKEN ?? '', maxTokens: 16000 }) },
     { model: 'deepseek-v4-pro', run: () => callPro(messages,
       { apiKey: env.DEEPSEEK_API_KEY ?? '', maxTokens: 16000, temperature: 0, jsonMode: true }) },
   ];

@@ -16,7 +16,7 @@
 
 import type { Env } from '../types';
 import { findMatchingOperation, applyMatchToInbox } from './inbox-auto-match';
-import { callAnthropicRaw } from './anthropic';
+import { callAnthropicRaw, MODEL_PRO as CLAUDE_SONNET } from './anthropic';
 import { callGeminiPdf } from './gemini';
 import { callPro } from './llm';
 import { createDailySaleFromYandexCsv } from './yandex-pay-sale';
@@ -816,7 +816,7 @@ The attached PDF is an invoice/УПД/счёт. Extract all fields per the schem
   try {
     const data: any = await callAnthropicRaw({
       oauthToken: token,
-      model: 'claude-sonnet-4-6',
+      model: CLAUDE_SONNET,
       maxTokens: 2500,
       system: DEEPSEEK_PROMPT,
       messages: [

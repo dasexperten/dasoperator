@@ -15,7 +15,7 @@ await build({ entryPoints: [fileURLToPath(new URL('./inventory-mail.ts', import.
   plugins: [{ name: 'no-effects', setup(b) {
     b.onResolve({ filter: /^(\.\/deepseek|\.\/anthropic|\.\/diana-subscription\.mjs|\.\/inbox-archive|\.\/owner-telegram|\.\.\/routes\/inventory-sessions)$/ }, a => ({ path: a.path, namespace: 'mock' }));
     b.onLoad({ filter: /.*/, namespace: 'mock' }, (a) => ({ contents: `
-      export const callPro=(messages,opts)=>globalThis.__inventoryRead('${a.path.includes('anthropic') ? 'sonnet' : 'deepseek'}',messages,opts);
+      export const MODEL_PRO='claude-sonnet-5-6';export const callPro=(messages,opts)=>globalThis.__inventoryRead('${a.path.includes('anthropic') ? 'sonnet' : 'deepseek'}',messages,opts);
       export const subscriptionInfer=()=> (messages,opts)=>globalThis.__inventoryRead('terra',messages,opts);
       export const archiveEmail=()=>{throw Error('unexpected archive')};
       export const sendOwnerTelegram=(...args)=>globalThis.__inventoryMessage(...args);
@@ -61,7 +61,7 @@ test('Terra quota/outage or empty answer falls back to Sonnet', async () => {
   for(const first of [Error('quota exhausted'),Error('offline'),'   ']) {
     const calls=[];
     globalThis.__inventoryRead=async(provider)=>{calls.push(provider);if(provider==='terra'){if(first instanceof Error)throw first;return {text:first};}return {text:JSON.stringify(valid)};};
-    const result=await readInventoryLetter(readerEnv(),letter);assert.equal(result.model,'claude-sonnet-4-6');assert.deepEqual(calls,['terra','sonnet']);
+    const result=await readInventoryLetter(readerEnv(),letter);assert.equal(result.model,'claude-sonnet-5-6');assert.deepEqual(calls,['terra','sonnet']);
   }
 });
 test('DeepSeek is the last fallback after Terra and Sonnet are unavailable or empty', async () => {
@@ -72,7 +72,7 @@ test('DeepSeek is the last fallback after Terra and Sonnet are unavailable or em
 test('unusable readings advance the bounded fallback chain', async () => {
   for(const text of ['{broken',JSON.stringify({...valid,warehouse_id:'invented'}),JSON.stringify({...valid,rows:[{source:'unreadable',product_id:null,qty_pieces:null}]})]) {
     const calls=[];globalThis.__inventoryRead=async(provider)=>{calls.push(provider);return {text:provider==='terra'?text:JSON.stringify(valid)};};
-    assert.equal((await readInventoryLetter(readerEnv(),letter)).model,'claude-sonnet-4-6');assert.deepEqual(calls,['terra','sonnet']);
+    assert.equal((await readInventoryLetter(readerEnv(),letter)).model,'claude-sonnet-5-6');assert.deepEqual(calls,['terra','sonnet']);
   }
 });
 test('three unavailable providers stop with no fourth call', async () => {

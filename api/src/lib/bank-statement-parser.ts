@@ -8,7 +8,7 @@
 //
 // Pipeline:
 //   1. Read file bytes (CSV/XLSX → text, PDF → Sonnet vision/text)
-//   2. Send to Sonnet (claude-sonnet-4-6) with a strict extraction prompt — pinned,
+//   2. Send to Sonnet (Sonnet 5.6) with a strict extraction prompt — pinned,
 //      no DeepSeek fallback (financial documents, see CLAUDE.md rule 0d)
 //   3. Validate & insert into bank_transactions
 //      Idempotent via UNIQUE (company_bank_account_id, external_id)

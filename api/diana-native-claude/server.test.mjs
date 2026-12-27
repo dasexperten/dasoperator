@@ -34,12 +34,12 @@ test('the exact ERP request crosses the private ingress and the subscription rec
   const messages = [{ role: 'user', content: 'Name the color', images: [{ mediaType: 'image/png', data: 'fixture' }] }];
   const {server, url} = await listen(async ({ requestId, operation, messages: passed }) => {
     assert.deepEqual(passed, messages);
-    return { text: 'red', receipt: { transport: 'claude-code-native', auth: 'subscription', model: 'claude-sonnet-5-5', requestId, operation } };
+    return { text: 'red', receipt: { transport: 'claude-code-native', auth: 'subscription', model: 'claude-sonnet-5-6', requestId, operation } };
   });
   try {
     const binding = { fetch: (target, init) => fetch(url + new URL(target).pathname, { ...init, headers: { ...init.headers, Authorization: `Bearer ${key}` } }) };
     const result = await directThink({ DIANA_CLAUDE: binding }, 'image', { probeNative: true })(messages);
     assert.equal(result.text, 'red');
-    assert.equal(result.receipt.model, 'claude-sonnet-5-5');
+    assert.equal(result.receipt.model, 'claude-sonnet-5-6');
   } finally { server.close(); }
 });

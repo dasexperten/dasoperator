@@ -6,7 +6,7 @@ import { completedAnswer, createClaudeInference, hostEnvironment, prepare, verif
 
 const TOKEN = 'sk-ant-oat01-fixture-subscription-token-261206';
 const RED = 'iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAeUlEQVR4nO3PQQkAMAzAwIqof2UTMxF7HINABFzm7H7dcEEDWtCAFjSgBQ1oQQNa0IAWNKAFDWhBA1rQgBY0oAUNaEEDWtCAFjSgBQ1oQQNa0IAWNKAFDWhBA1rQgBY0oAUNaEEDWtCAFjSgBQ1oQQNa0IAWNKAFj12qxUDxeFqrFAAAAABJRU5ErkJggg==';
-const init = (over = {}) => JSON.stringify({type: 'system', subtype: 'init', model: 'claude-sonnet-5-5', apiKeySource: 'none', ...over});
+const init = (over = {}) => JSON.stringify({type: 'system', subtype: 'init', model: 'claude-sonnet-5-6', apiKeySource: 'none', ...over});
 const result = (over = {}) => JSON.stringify({type: 'result', subtype: 'success', is_error: false, result: 'OK', ...over});
 
 function fakeSpawn(script) {
@@ -65,9 +65,9 @@ test('only the subscription token reaches the CLI environment', () => {
 });
 
 test('the answer is accepted only from Sonnet on the subscription, with no outside tool', () => {
-  assert.deepEqual(completedAnswer([init(), result()].join('\n'), {schema: false}), {text: 'OK', model: 'claude-sonnet-5-5'});
+  assert.deepEqual(completedAnswer([init(), result()].join('\n'), {schema: false}), {text: 'OK', model: 'claude-sonnet-5-6'});
   assert.throws(() => completedAnswer([init({apiKeySource: 'ANTHROPIC_API_KEY'}), result()].join('\n'), {schema: false}), /subscription_required/);
-  assert.throws(() => completedAnswer([init({model: 'claude-opus-5-5'}), result()].join('\n'), {schema: false}), /unexpected_model/);
+  assert.throws(() => completedAnswer([init({model: 'claude-opus-5-6'}), result()].join('\n'), {schema: false}), /unexpected_model/);
   const tool = JSON.stringify({type: 'assistant', message: {content: [{type: 'tool_use', name: 'Bash', input: {}}]}});
   assert.throws(() => completedAnswer([init(), tool, result()].join('\n'), {schema: false}), /unexpected_tool/);
   assert.throws(() => completedAnswer([init(), result({is_error: true, subtype: 'error_during_execution', result: 'Claude usage limit reached'})].join('\n'), {schema: false}), /subscription_limit/);
@@ -90,7 +90,7 @@ test('one inference runs the CLI with no tools and returns a subscription receip
   const infer = createClaudeInference({token: TOKEN, start: fake.start});
   const out = await infer({requestId: 'r9', operation: 'reply', messages: [{role: 'system', content: 's'}, {role: 'user', content: 'u'}],
     schema: {type: 'object', properties: {action: {type: 'string'}}, required: ['action'], additionalProperties: false}});
-  assert.deepEqual(out.receipt, {transport: 'claude-code-native', auth: 'subscription', model: 'claude-sonnet-5-5', requestId: 'r9', operation: 'reply'});
+  assert.deepEqual(out.receipt, {transport: 'claude-code-native', auth: 'subscription', model: 'claude-sonnet-5-6', requestId: 'r9', operation: 'reply'});
   assert.equal(out.text, '{"action":"reply"}');
   const {args, options} = fake.calls[0];
   assert.deepEqual(args.slice(0, 5), ['-p', '--model', 'sonnet', '--tools', '']);

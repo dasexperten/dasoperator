@@ -34,15 +34,21 @@ const ANTHROPIC_MESSAGES_URL = 'https://api.anthropic.com/v1/messages';
 // Removing this string causes the API to return HTTP 400 with no useful message.
 const CLAUDE_CODE_IDENTITY = "You are Claude Code, Anthropic's official CLI for Claude.";
 
-// Model routing (2026-05-27):
-//   PRO   — Sonnet 4.6, dateless pinned snapshot (released 2026-02-17). Use for
-//           document generation, legal analysis, long-form reasoning.
-//   FLASH — Haiku 4.5. Cheap, fast, exempt from the system-prompt identity
+// Model routing (Owner 2026-12-27: newest Claude models everywhere):
+//   PRO   — Sonnet 5.6. Use for document generation, legal analysis, long-form reasoning.
+//   FLASH — Haiku 5.5. Cheap, fast, exempt from the system-prompt identity
 //           requirement. Use for classification, parsing, short summaries.
-const MODEL_PRO = 'claude-sonnet-4-6';
-const MODEL_FLASH = 'claude-haiku-4-5';
-// Owner 2026-10-20: blogger photos are read by Sonnet 5.5 («не через JEV, а через Sonnet»); 4.6 if 5.5 refuses.
-const MODEL_VISION = 'claude-sonnet-5-5';
+export const MODEL_PRO = 'claude-sonnet-5-6';
+const MODEL_FLASH = 'claude-haiku-5-5';
+// Owner 2026-10-20: blogger photos are read by Sonnet («не через JEV, а через Sonnet»); 5.5 if 5.6 refuses.
+const MODEL_VISION_RESERVE = 'claude-sonnet-5-5';
+
+// Claude 5.x rejects temperature/top_p/top_k with HTTP 400 and thinks by default. Thinking counts
+// toward max_tokens, so callers' limits stay limits on the visible answer and this room is added on top.
+export const THINKING_ROOM = 8000;
+export type ClaudeEffort = 'low' | 'medium' | 'high';
+/** These routes ran without thinking on 4.x; low keeps their speed. A caller may ask for more. */
+export const DEFAULT_EFFORT: ClaudeEffort = 'low';
 
 // Required headers for OAuth-authenticated Messages API calls.
 // Documented across multiple Anthropic GitHub issues (claude-code #40515,
@@ -111,8 +117,8 @@ interface OAuthCallOptions {
   oauthToken: string;
   /** Cap output tokens. Default 8000 for PRO, 2000 for FLASH. */
   maxTokens?: number;
-  /** Sampling temperature. Default 0.3 (deterministic for docs). */
-  temperature?: number;
+  /** How much the model thinks. Claude 5.x has no temperature. */
+  effort?: ClaudeEffort;
 }
 
 type AnthropicUserContent = string | Array<{ type: 'text'; text: string } | { type: 'image'; source: { type: 'base64'; media_type: LlmImage['mediaType']; data: string } }>;
@@ -148,13 +154,13 @@ function buildAnthropicBody(
   model: string,
   messages: ChatMessage[],
   maxTokens: number,
-  temperature: number,
+  effort: ClaudeEffort,
 ): {
   system?: AnthropicMessageBlock[];
   messages: Array<{ role: 'user' | 'assistant'; content: AnthropicUserContent }>;
   model: string;
   max_tokens: number;
-  temperature: number;
+  output_config: { effort: ClaudeEffort };
 } {
   const isHaiku = model.toLowerCase().includes('haiku');
 
@@ -176,11 +182,16 @@ function buildAnthropicBody(
 
   return {
     model,
-    max_tokens: maxTokens,
-    temperature,
+    max_tokens: maxTokens + THINKING_ROOM,
+    output_config: { effort },
     ...(systemBlocks.length > 0 ? { system: systemBlocks } : {}),
     messages: userAssistant,
   };
+}
+
+/** A safety refusal is HTTP 200 with partial or no text: never pass it on as an answer. */
+function assertNotRefused(model: string, data: AnthropicResponse): void {
+  if (data.stop_reason === 'refusal') throw new Error(`Anthropic ${model} refused the request`);
 }
 
 async function callAnthropic(
@@ -194,7 +205,7 @@ async function callAnthropic(
     model,
     messages,
     opts.maxTokens ?? 8000,
-    opts.temperature ?? 0.3,
+    opts.effort ?? DEFAULT_EFFORT,
   );
 
   const res = await fetch(ANTHROPIC_MESSAGES_URL, {
@@ -210,6 +221,7 @@ async function callAnthropic(
   }
 
   const data = (await res.json()) as AnthropicResponse;
+  assertNotRefused(model, data);
 
   // Concatenate all text blocks from the response.
   const text = (data.content ?? [])
@@ -236,7 +248,7 @@ async function callAnthropic(
 }
 
 // =============================================================================
-// PRO — Sonnet 4.6. Use for document generation, legal analysis, long-form.
+// PRO — Sonnet 5.6. Use for document generation, legal analysis, long-form.
 // =============================================================================
 export async function callPro(
   messages: ChatMessage[],
@@ -249,12 +261,12 @@ export async function callVisionSonnet(
   messages: ChatMessage[],
   opts: OAuthCallOptions,
 ): Promise<LlmResult> {
-  try { return await callAnthropic(MODEL_VISION, messages, opts); }
-  catch { return callAnthropic(MODEL_PRO, messages, opts); }
+  try { return await callAnthropic(MODEL_PRO, messages, opts); }
+  catch { return callAnthropic(MODEL_VISION_RESERVE, messages, opts); }
 }
 
 // =============================================================================
-// FLASH — Haiku 4.5. Use for classification, parsing, short summaries.
+// FLASH — Haiku 5.5. Use for classification, parsing, short summaries.
 // Exempt from the Claude Code identity preamble — no system-prompt mangling.
 // =============================================================================
 export async function callFlash(
@@ -299,8 +311,8 @@ export async function callAnthropicRaw(
 
   const body = {
     model: opts.model,
-    max_tokens: opts.maxTokens ?? 8000,
-    temperature: opts.temperature ?? 0.3,
+    max_tokens: (opts.maxTokens ?? 8000) + THINKING_ROOM,
+    output_config: { effort: opts.effort ?? DEFAULT_EFFORT },
     ...(systemBlocks.length > 0 ? { system: systemBlocks } : {}),
     messages: opts.messages,
   };
@@ -316,5 +328,7 @@ export async function callAnthropicRaw(
     throw new Error(`Anthropic ${opts.model} (raw) failed: HTTP ${res.status} — ${errBody.slice(0, 400)}`);
   }
 
-  return (await res.json()) as AnthropicResponse;
+  const data = (await res.json()) as AnthropicResponse;
+  assertNotRefused(opts.model, data);
+  return data;
 }

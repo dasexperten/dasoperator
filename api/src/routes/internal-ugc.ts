@@ -35,6 +35,19 @@ route.post('/direct-subscription-check', async c => {
     return c.json({ok:imageOk&&out.text.trim().toLowerCase().startsWith('ok'),model_verified:/^(claude-sonnet-|gpt-6)/.test(String(out.receipt.model)),model:out.receipt.model,image_verified:imageOk,transport:out.receipt.transport});
   } catch (error) { const code=String((error as Error)?.message??''); return c.json({ok:false,error:/^(?:direct_(?:subscription_unavailable|invalid_model|invalid_operation)|subscription_runner_http_\d{3}(?::native_[a-z_]{1,60})?|invalid_subscription_receipt)$/.test(code)?code:'subscription_check_failed',stage},503); }
 });
+// Fixed read-only self-test of every Claude route the ERP calls by model name (Owner 2026-12-27).
+// Sends one constant word, writes nothing, returns only model names and closed failure codes.
+route.post('/claude-models-check', async c => {
+  const expected=c.env.CODEX_ROUTE_SECRET ?? '';
+  const given=c.req.header('X-Codex-Route-Secret') ?? '';
+  let diff=expected.length ^ given.length;
+  for(let i=0;i<Math.min(expected.length,given.length);i++)diff|=expected.charCodeAt(i)^given.charCodeAt(i);
+  if(!expected||diff)return c.json({ok:false,error:'unauthorized'},401);
+  const {checkClaudeModels}=await import('../lib/claude-models-check');
+  const routes=await checkClaudeModels(c.env);
+  const ok=routes.every(r=>r.ok);
+  return c.json({ok,routes},ok?200:503);
+});
 // Owner 2026-11-18 acceptance test for Diana's permanent layer (CORE): a made-up conversation, no real
 // creator, no send, no payout. The blogger has the cart with our product and price, then sends an article
 // number. Diana must ask for payment details at once (phone, bank, name) and never ask about the seller.

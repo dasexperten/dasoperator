@@ -1,6 +1,8 @@
-// Reply engine: Nemotron analyzes (on the distilled canon) -> Opus 5.6 writes.
+// Reply engine: Nemotron analyzes (on the distilled canon) -> Sonnet 5.6 writes on the Claude
+// subscription (Owner 2026-12-27); paid Opus 5.6 on OpenRouter is the reserve.
 // Produces a draft only. Sending stays with the emailer skill.
 import type { Env } from '../types';
+import { callPro as callClaude, type ChatMessage } from './anthropic';
 import { callWriter } from './openrouter';
 
 let CANON_CACHE = '';
@@ -29,10 +31,13 @@ async function nemotron(env: Env, sys: string, usr: string): Promise<string> {
   return j?.choices?.[0]?.message?.content || '';
 }
 
-async function opus(env: Env, sys: string, usr: string): Promise<string> {
-  // Opus 5.6 via OpenRouter — ERP contour. A failure throws and the route answers 502:
-  // an error text must never be saved as a draft letter.
-  const r = await callWriter([{ role: 'system', content: sys }, { role: 'user', content: usr }],
+async function writer(env: Env, sys: string, usr: string): Promise<string> {
+  const messages: ChatMessage[] = [{ role: 'system', content: sys }, { role: 'user', content: usr }];
+  try { return (await callClaude(messages, { runner: env.DIANA_CLAUDE })).text; }
+  catch (err) { console.warn(`[email-draft] Claude runner failed, using the paid reserve: ${err instanceof Error ? err.message : String(err)}`); }
+  // If the reserve fails too, it throws and the route answers 502: an error text must never be
+  // saved as a draft letter.
+  const r = await callWriter(messages,
     { apiKey: env.OPENROUTER_ERP ?? '', maxTokens: 1600, effort: 'medium' });
   return r.text;
 }
@@ -58,6 +63,6 @@ export async function draftReply(env: Env, inc: { sender: string; subject: strin
     if (stops.length) approved += '\n\nСТОП-ФРАЗЫ / запреты (никогда не используй):\n' + stops.map((x) => '• ' + x.lesson).join('\n');
   } catch { /* table may be empty */ }
   const brief = await nemotron(env, ANALYST_SYS, `КАНОН:\n${k.slice(0, 9000)}${approved}\n\nВХОДЯЩЕЕ:\n${incTxt}`);
-  const draft = await opus(env, WRITER_SYS, `БРИФ (Nemotron):\n${brief}\n\nКАНОН (стиль и playbook):\n${k.slice(0, 9000)}${approved}\n\nВХОДЯЩЕЕ ПИСЬМО:\n${incTxt}\n\nНапиши ответ.`);
+  const draft = await writer(env, WRITER_SYS, `БРИФ (Nemotron):\n${brief}\n\nКАНОН (стиль и playbook):\n${k.slice(0, 9000)}${approved}\n\nВХОДЯЩЕЕ ПИСЬМО:\n${incTxt}\n\nНапиши ответ.`);
   return { brief, draft, applied_rules: appliedRules, applied_stops: appliedStops };
 }

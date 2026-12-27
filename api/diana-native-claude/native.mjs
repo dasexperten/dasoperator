@@ -7,7 +7,9 @@ import {join} from 'node:path';
 // CLI, signed in with the Claude subscription (long-lived token from `claude setup-token`).
 // No API key, no paid route. ERP keeps reading Instagram, sending and confirming delivery.
 export const CLAUDE_MODEL = 'sonnet';
-const OPERATIONS = new Set(['context', 'image', 'reply', 'erp']);
+const OPERATIONS = new Set(['context', 'image', 'reply', 'erp', 'erp-long']);
+// erp-long: bank statements. A transaction takes about a second to write out, so they get more time and output.
+const isErp = operation => operation === 'erp' || operation === 'erp-long';
 const ROLES = new Set(['system', 'user', 'assistant']);
 const MAX_TEXT_BYTES = 2 * 1024 * 1024;
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
@@ -103,7 +105,7 @@ export function prepare(request) {
       (message.documents !== undefined && !Array.isArray(message.documents))) throw Error('native_invalid_messages');
     for (const document of message.documents ?? []) {
       const data = document?.data;
-      if (operation !== 'erp' || message.role !== 'user' || document?.mediaType !== 'application/pdf' || documentCount >= 4 ||
+      if (!isErp(operation) || message.role !== 'user' || document?.mediaType !== 'application/pdf' || documentCount >= 4 ||
         typeof data !== 'string' || data.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(data)) throw Error('native_invalid_document');
       const bytes = Buffer.from(data, 'base64');
       imageBytes += bytes.length;
@@ -129,8 +131,8 @@ export function prepare(request) {
     });
     turn.push({role: message.role, content: message.content, ...(attachments.length && {attachments})});
   }
-  const systemText = [operation === 'erp' ? ERP_PREFACE : PREFACE, ...system].join('\n\n');
-  const userText = operation === 'erp' && turn.length === 1 ? turn[0].content : [
+  const systemText = [isErp(operation) ? ERP_PREFACE : PREFACE, ...system].join('\n\n');
+  const userText = isErp(operation) && turn.length === 1 ? turn[0].content : [
     `Operation: ${operation}. The JSON holds the task messages by role; attachments follow in one-based order.`,
     JSON.stringify({operation, messages: turn}),
   ].join('\n');
@@ -236,7 +238,7 @@ export async function verifySubscriptionLogin({token, binary = 'claude', start =
 }
 
 // Options belong to the trusted host configuration, never to a transport request.
-export function createClaudeInference({token, binary = 'claude', start = spawn, timeout = 150_000} = {}) {
+export function createClaudeInference({token, binary = 'claude', start = spawn, timeout = 150_000, longTimeout = 280_000} = {}) {
   return async function infer(request) {
     const task = prepare(request);
     const home = await mkdtemp(join(tmpdir(), 'diana-claude-')).catch(() => { throw Error('native_workspace_unavailable'); });
@@ -245,7 +247,9 @@ export function createClaudeInference({token, binary = 'claude', start = spawn, 
       await writeFile(systemPath, task.systemText, {mode: 0o600}).catch(() => { throw Error('native_workspace_unavailable'); });
       const args = [...EXEC_ARGS, '--system-prompt-file', systemPath];
       if (task.schemaText) args.push('--json-schema', task.schemaText);
-      const {text: output} = await runCli(start, binary, args, {cwd: home, env: hostEnvironment({home, token}), input: task.input, timeout});
+      const long = task.operation === 'erp-long';
+      const env = {...hostEnvironment({home, token}), ...(long && {CLAUDE_CODE_MAX_OUTPUT_TOKENS: '64000'})};
+      const {text: output} = await runCli(start, binary, args, {cwd: home, env, input: task.input, timeout: long ? longTimeout : timeout});
       const answer = completedAnswer(output, {schema: Boolean(task.schemaText)});
       if (task.check) {
         let parsed;

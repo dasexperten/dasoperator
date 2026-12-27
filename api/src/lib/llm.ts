@@ -47,8 +47,12 @@ export interface LlmCallOptions {
    * Force a specific provider. Defaults to 'auto' (Anthropic with DeepSeek
    * fallback). Set 'deepseek' to skip Anthropic entirely — useful for the
    * occasional caller that wants the cheaper provider regardless.
+   * 'subscription' (Owner 2026-12-27): the Claude runner first, the paid Claude
+   * on OpenRouter only as the reserve. Never a non-Claude model.
    */
-  prefer?: 'auto' | 'anthropic' | 'deepseek' | 'qwen' | 'openrouter';
+  prefer?: 'auto' | 'anthropic' | 'subscription' | 'deepseek' | 'qwen' | 'openrouter';
+  /** A long answer (bank statements): the Claude runner allows it more time. */
+  long?: boolean;
 }
 
 function shouldFallbackOn(err: unknown): boolean {
@@ -82,13 +86,19 @@ async function route(
     ...(maxTokens !== undefined ? { maxTokens } : {}),
     ...(temperature !== undefined ? { temperature } : {}),
   };
-  const anOpts = { runner: env.DIANA_CLAUDE };
+  const anOpts = { runner: env.DIANA_CLAUDE, ...(opts.long ? { long: true } : {}) };
 
-  // Caller pinned OpenRouter (Anthropic models via OpenRouter — used when the
-  // direct OAuth bridge is flaky/times out for a given call site, e.g. long
-  // bank-statement extractions). No DeepSeek fallback: this path exists
-  // specifically to keep Sonnet in the loop for financial documents.
-  if (prefer === 'openrouter') {
+  if (prefer === 'subscription') {
+    try {
+      return await claudeSonnet(messages, anOpts);
+    } catch (err) {
+      console.warn(`[llm-router] Claude runner ${variant} failed, using the paid reserve: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
+  // Claude models on OpenRouter: pinned by the caller, or the reserve of 'subscription'.
+  // No DeepSeek fallback: this path keeps Claude in the loop for financial documents.
+  if (prefer === 'openrouter' || prefer === 'subscription') {
     const orOpts = {
       apiKey: env.OPENROUTER_ERP ?? '',
       ...(maxTokens !== undefined ? { maxTokens } : {}),

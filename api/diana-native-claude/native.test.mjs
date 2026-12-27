@@ -65,6 +65,16 @@ test('an ERP request keeps its own words and may carry a PDF; no other operation
   assert.throws(() => prepare({requestId: 'e3', operation: 'erp', messages: fake}), /invalid_document/);
 });
 
+test('only the long ERP operation gets the larger output room', async () => {
+  const seen = [];
+  const {start} = fakeSpawn(({options}) => { seen.push(options.env.CLAUDE_CODE_MAX_OUTPUT_TOKENS); return {out: [init(), result()].join('\n')}; });
+  const infer = createClaudeInference({token: TOKEN, start});
+  for (const operation of ['erp', 'erp-long', 'reply']) {
+    assert.equal((await infer({requestId: 'l1', operation, messages: [{role: 'user', content: 'x'}]})).receipt.operation, operation);
+  }
+  assert.deepEqual(seen, [undefined, '64000', undefined]);
+});
+
 test('only the subscription token reaches the CLI environment', () => {
   process.env.ANTHROPIC_API_KEY = 'must-not-pass';
   process.env.ANTHROPIC_BASE_URL = 'https://elsewhere.invalid';

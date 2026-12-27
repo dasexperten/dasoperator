@@ -10,9 +10,9 @@ try { ({ build } = require('esbuild')); } catch { ({ build } = createRequire(new
 const here = fileURLToPath(new URL('.', import.meta.url));
 const dir = mkdtempSync(join(tmpdir(), 'claude-models-')), outfile = join(dir, 'out.mjs');
 await build({ stdin: { resolveDir: here, loader: 'ts', contents:
-  `export * as direct from './anthropic';export * as router from './llm';export {checkClaudeModels} from './claude-models-check';export {draftReply} from './email-draft';` },
+  `export * as direct from './anthropic';export * as router from './llm';export {checkClaudeModels} from './claude-models-check';export {draftReply} from './email-draft';export {parseStatement} from './bank-statement-parser';export {suggestRuleFromAssignment} from './bank-match-rule-suggest';export {checkDianaVoice} from './diana-voice-check';` },
   outfile, bundle: true, platform: 'node', format: 'esm' });
-const { direct, router, checkClaudeModels, draftReply } = await import(pathToFileURL(outfile)); rmSync(dir, { recursive: true });
+const { direct, router, checkClaudeModels, draftReply, parseStatement, suggestRuleFromAssignment, checkDianaVoice } = await import(pathToFileURL(outfile)); rmSync(dir, { recursive: true });
 
 const ask = [{ role: 'user', content: 'Hi' }];
 const keys = { OPENROUTER_ERP: 'test', DEEPSEEK_API_KEY: 'test' };
@@ -42,8 +42,8 @@ async function withPaid(run, { finish = 'stop' } = {}) {
 test('the self-check covers the runner with text and PDF, and the three paid Claude models', async () => {
   const runner = fakeRunner(b => b.messages[0].documents ? '4821' : 'OK');
   const { result, sent } = await withPaid(() => checkClaudeModels({ ...keys, DIANA_CLAUDE: runner }));
-  assert.ok(result.every(r => r.ok), JSON.stringify(result)); assert.equal(result.length, 5);
-  assert.ok(runner.calls.every(c => c.lane === 'erp' && c.body.operation === 'erp'));
+  assert.ok(result.every(r => r.ok), JSON.stringify(result)); assert.equal(result.length, 6);
+  assert.ok(runner.calls.every(c => c.lane === 'erp' && /^erp(-long)?$/.test(c.body.operation)));
   assert.deepEqual(sent.map(b => b.model).sort(), ['anthropic/claude-haiku-5.5', 'anthropic/claude-opus-5.6', 'anthropic/claude-sonnet-5.6']);
   for (const body of sent) { assert.ok(body.max_tokens > 4000, 'thinking must not eat a small answer limit'); assert.equal(body.reasoning.effort, 'low'); }
   const broken = await withPaid(() => checkClaudeModels({ ...keys, DIANA_CLAUDE: fakeRunner(() => Response.json({ error: 'native_subscription_required' }, { status: 503 })) }));
@@ -74,13 +74,34 @@ test('a busy runner is asked again, at most three times', async () => {
   const always = fakeRunner(busy);
   await assert.rejects(direct.callPro(ask, { runner: always, busyPauseMs: 0 }), /HTTP 409 \(native_busy\)/); assert.equal(always.calls.length, 3);
 });
+test('bank statements, match rules and the voice check run on the subscription, paid Claude only in reserve', async () => {
+  const statement = '{"transactions":[{"external_id":"1","amount":5}]}';
+  const ctx = { tx: { direction: 'outgoing', contragent_name: 'A', contragent_inn: '1', payment_purpose: 'Rent', amount: 100, currency: 'RUB' },
+    operation: { reference: 'r', operation_type: 'expense', partner_id: 'p', our_company_id: 'c' }, partner: null };
+  const tasks = [
+    ['erp-long', '```json\n' + statement + '\n```', env => parseStatement(env, 'text', 'a.csv'), r => r.transactions.length === 1],
+    ['erp', '{"should_create_rule":true,"purpose_pattern":"Rent","rationale":"x"}', env => suggestRuleFromAssignment(env, ctx), r => r.purpose_pattern === 'Rent'],
+    ['erp', '{"ok":false,"why":"soft"}', env => checkDianaVoice(env, 'v', 'reply', 'in'), r => r.ok === false],
+  ];
+  for (const [operation, answer, run, good] of tasks) {
+    const runner = fakeRunner(() => answer);
+    const { result, sent } = await withPaid(() => run({ ...keys, DIANA_CLAUDE: runner }));
+    assert.ok(good(result)); assert.equal(runner.calls[0].body.operation, operation); assert.equal(sent.length, 0);
+    const down = { ...keys, DIANA_CLAUDE: fakeRunner(() => Response.json({ error: 'native_cli_timeout' }, { status: 504 })) };
+    const reserve = await withPaid(() => run(down).catch(() => null));
+    assert.deepEqual(reserve.sent.map(b => /^anthropic\/claude-/.test(b.model)), [true]);
+  }
+});
 test('a PDF never reaches a model that cannot read it', async () => {
   const pdf = [{ role: 'user', content: 'x', documents: [{ mediaType: 'application/pdf', data: 'JVBERi0=' }] }];
   await assert.rejects(router.callPro(pdf, { env: { ...keys, DIANA_CLAUDE: fakeRunner() }, prefer: 'auto' }), /PDF/);
 });
-test('the letter writer uses Opus 5.6 and never saves an error text as a draft', async () => {
+test('the letter writer uses the subscription, Opus 5.6 in reserve, and never saves an error text as a draft', async () => {
   const mail = { sender: 'a', subject: 'b', body: 'c' };
   const e = { ...keys, DB: { prepare() { throw Error('none'); } }, ARCHIVE: { get: async () => null } };
+  const runner = fakeRunner(() => 'Dear partner');
+  const normal = await withPaid(() => draftReply({ ...e, DIANA_CLAUDE: runner }, mail));
+  assert.equal(normal.result.draft, 'Dear partner'); assert.ok(!normal.sent.some(b => /claude/.test(b.model)));
   const { sent } = await withPaid(() => draftReply(e, mail));
   const opus = sent.find(b => /claude/.test(b.model));
   assert.equal(opus.model, 'anthropic/claude-opus-5.6'); assert.equal(opus.reasoning.effort, 'medium');

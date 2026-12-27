@@ -8,7 +8,7 @@
 //
 // Pipeline:
 //   1. Read file bytes (CSV/XLSX → text, PDF → Sonnet vision/text)
-//   2. Send to Sonnet (Sonnet 5.6) with a strict extraction prompt — pinned,
+//   2. Send to Sonnet 5.6 (Claude subscription, OpenRouter in reserve) with a strict extraction prompt — pinned,
 //      no DeepSeek fallback (financial documents, see CLAUDE.md rule 0d)
 //   3. Validate & insert into bank_transactions
 //      Idempotent via UNIQUE (company_bank_account_id, external_id)
@@ -104,9 +104,9 @@ export async function parseStatement(
         { role: 'system', content: EXTRACTION_PROMPT },
         { role: 'user', content: `Filename: ${filename}\n\nContents:\n${trimmed}` },
       ],
-      { env, temperature: 0, maxTokens: 16000, prefer: 'openrouter' },
+      { env, maxTokens: 16000, prefer: 'subscription', long: true },
     );
-    content = res.text || '{}';
+    content = res.text.trim().replace(/^```(?:json)?\s*|\s*```$/g, '') || '{}';
   } catch (e) {
     throw new Error(`LLM call failed: ${e instanceof Error ? e.message : 'unknown'}`);
   }

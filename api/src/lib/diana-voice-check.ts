@@ -26,7 +26,7 @@ VOICE.md ниже — справочно, чтобы понимать, кто т
 === VOICE.md ===
 ${voice}`;
   const user = `Последнее сообщение блогера: ${lastIn.slice(0, 600) || '(нет текста)'}\n\nОтвет Дианы на проверку:\n${reply}`;
-  const r = await callFlash([{ role: 'system', content: system }, { role: 'user', content: user }], { env, maxTokens: 200, temperature: 0, prefer: 'openrouter' });
+  const r = await callFlash([{ role: 'system', content: system }, { role: 'user', content: user }], { env, maxTokens: 200, prefer: 'subscription' });
   const m = String(r.text ?? '').match(/\{[\s\S]*\}/);
   if (!m) throw new Error('voice_check_unparsable');
   const v = JSON.parse(m[0]) as { ok?: unknown; why?: unknown };

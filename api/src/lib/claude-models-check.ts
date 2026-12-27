@@ -26,9 +26,10 @@ export async function checkClaudeModels(env: Pick<Env, 'DIANA_CLAUDE' | 'OPENROU
         error: code ? `http_${code[1]}${code[2] ? `_${code[2]}` : ''}` : /refused/.test(message) ? 'refused' : /empty content/.test(message) ? 'empty' : 'failed' };
     }
   };
-  // The ERP lane answers one request at a time, so its two questions go one after the other.
+  // The ERP lane answers one request at a time, so its questions go one after the other.
   const lane = async () => [
     await check('subscription text', /^ok/i, () => claude.callPro(ask, runner)),
+    await check('subscription long', /^ok/i, () => claude.callPro(ask, { ...runner, long: true })),
     await check('subscription pdf', /4\D?821/, () => claude.callPro(read, runner)),
   ];
   const [subscription, ...rest] = await Promise.all([lane(),

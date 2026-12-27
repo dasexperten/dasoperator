@@ -52,6 +52,8 @@ export interface LlmResult {
 export interface ClaudeRunnerOptions {
   /** env.DIANA_CLAUDE — service binding to the shared runner. */
   runner: Fetcher | undefined;
+  /** Bank statements: up to 280 s in the runner instead of 140. */
+  long?: boolean;
   /** Pause before asking a busy runner again. Tests set 0. */
   busyPauseMs?: number;
 }
@@ -62,7 +64,8 @@ const BUSY_ATTEMPTS = 3;
 export async function callPro(messages: ChatMessage[], opts: ClaudeRunnerOptions): Promise<LlmResult> {
   if (typeof opts.runner?.fetch !== 'function') throw new Error('Claude runner failed: HTTP 503 (not configured)');
   const requestId = crypto.randomUUID();
-  const body = JSON.stringify({ requestId, operation: 'erp', messages });
+  const operation = opts.long ? 'erp-long' : 'erp';
+  const body = JSON.stringify({ requestId, operation, messages });
   let res: Response;
   for (let attempt = 1; ; attempt++) {
     try {
@@ -70,7 +73,7 @@ export async function callPro(messages: ChatMessage[], opts: ClaudeRunnerOptions
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-Claude-Lane': 'erp' },
         body,
-        signal: AbortSignal.timeout(180_000),
+        signal: AbortSignal.timeout(opts.long ? 300_000 : 180_000),
       });
     } catch {
       throw new Error('Claude runner failed: HTTP 504 (no answer)');

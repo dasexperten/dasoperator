@@ -112,9 +112,9 @@ export async function gscMarkets(env, site, { startDate, endDate, country, rowLi
 // single window-wide cap that starved the recent days (see the block below).
 // Per-day budgets live in DAY_ROWS. A caller that still passes it gets no silent
 // no-op — the name is simply gone.
-export async function runGscSnapshot(env, { site = "https://www.dasexperten.com/", days = 5 } = {}) {
+export async function runGscSnapshot(env, { site = "https://www.dasexperten.com/", days = 5, window = null } = {}) {
   if (!env.DB) return { skipped: "no DB binding" };
-  const win = defaultWindow(days);
+  const win = window || defaultWindow(days); // window: { startDate, endDate } to refill older days
   const stamp = new Date().toISOString();
   const rows = [];
 
@@ -145,7 +145,13 @@ export async function runGscSnapshot(env, { site = "https://www.dasexperten.com/
   // Search Console lag, the data was there and was never asked for. A per-day
   // call cannot skew: each day gets its own budget and the class of bug is gone.
   // `days` calls per dimension is 24 requests a night, far inside the quota.
-  const DAY_ROWS = { country: 250, query: 500, page: 500 };
+  //
+  // The per-day budget itself must exceed what a day holds. At 500 the site outgrew
+  // it: Search Console sorts by clicks and then by address, so on 21–25.12.2026 the
+  // cut fell among pages without clicks and removed whole languages from the end of
+  // the alphabet (tl, tr, uk, vn, zh). 25,000 is the most one answer can carry.
+  const DAY_ROWS = { country: 250, query: 25000, page: 25000 };
+  const full = []; // days that reached the budget: reported, never silent
   for (const [dim, scope] of [
     ["country", "country"],
     ["query", "query"],
@@ -164,6 +170,7 @@ export async function runGscSnapshot(env, { site = "https://www.dasexperten.com/
       } catch {
         continue; // one day failing must not lose the rest of the dimension
       }
+      if (got.length >= DAY_ROWS[dim]) full.push(`${day} ${scope}`);
       for (const r of got) push(day, scope, String(r.keys[0] || ""), r);
     }
   }
@@ -171,8 +178,8 @@ export async function runGscSnapshot(env, { site = "https://www.dasexperten.com/
   if (!rows.length) return { from: win.startDate, to: win.endDate, written: 0 };
 
   let written = 0;
-  for (let i = 0; i < rows.length; i += 25) {
-    const chunk = rows.slice(i, i + 25);
+  for (let i = 0; i < rows.length; i += 100) {
+    const chunk = rows.slice(i, i + 100);
     await env.DB.batch(
       chunk.map((v) =>
         env.DB.prepare(
@@ -186,5 +193,5 @@ export async function runGscSnapshot(env, { site = "https://www.dasexperten.com/
     );
     written += chunk.length;
   }
-  return { from: win.startDate, to: win.endDate, written, days: totals.length };
+  return { from: win.startDate, to: win.endDate, written, days: totals.length, full };
 }

@@ -175,6 +175,49 @@ export async function runGscSnapshot(env, { site = "https://www.dasexperten.com/
     }
   }
 
+  // Generative AI search (AI Overviews + AI Mode, scope=generativeAi).
+  // Stored under separate scopes (ai_total, ai_country, ai_page) so existing
+  // readers of total/country/query/page stay untouched. Google omits queries
+  // and average position for generativeAi. Failure here never blocks web rows.
+  let aiDays = 0;
+  try {
+    const aiTotals = await gscQuery(env, site, {
+      ...win,
+      type: "web",
+      scope: "generativeAi",
+      dimensions: ["date"],
+      rowLimit: 500,
+    });
+    aiDays = aiTotals.length;
+    for (const r of aiTotals) push(r.keys[0], "ai_total", "", r);
+
+    for (const [dim, scope] of [
+      ["country", "ai_country"],
+      ["page", "ai_page"],
+    ]) {
+      for (const r0 of aiTotals) {
+        const day = r0.keys[0];
+        let got = [];
+        try {
+          got = await gscQuery(env, site, {
+            startDate: day,
+            endDate: day,
+            type: "web",
+            scope: "generativeAi",
+            dimensions: [dim],
+            rowLimit: DAY_ROWS[dim],
+          });
+        } catch {
+          continue;
+        }
+        if (got.length >= DAY_ROWS[dim]) full.push(`${day} ${scope}`);
+        for (const r of got) push(day, scope, String(r.keys[0] || ""), r);
+      }
+    }
+  } catch {
+    // generativeAi is additive; keep web snapshot intact if Google rejects it
+  }
+
   if (!rows.length) return { from: win.startDate, to: win.endDate, written: 0 };
 
   let written = 0;
@@ -193,5 +236,5 @@ export async function runGscSnapshot(env, { site = "https://www.dasexperten.com/
     );
     written += chunk.length;
   }
-  return { from: win.startDate, to: win.endDate, written, days: totals.length, full };
+  return { from: win.startDate, to: win.endDate, written, days: totals.length, aiDays, full };
 }

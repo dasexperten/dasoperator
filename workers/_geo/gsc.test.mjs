@@ -30,6 +30,10 @@ test('every page of a day is stored, not the first 500', async () => {
     );
     assert.equal(stored.filter((v) => v[1] === 'page' && v[0] === '2026-12-25').length, 1300);
     assert.equal(stored.filter((v) => v[1] === 'page' && v[2].includes('/zh/')).length, 2 * 433);
+    assert.equal(stored.filter((v) => v[1] === 'ai_total').length, 2);
+    assert.equal(stored.filter((v) => v[1] === 'ai_country').length, 2);
+    assert.equal(stored.filter((v) => v[1] === 'ai_page' && v[0] === '2026-12-25').length, 1300);
+    assert.equal(g.aiDays, 2);
     assert.equal(g.written, stored.length);
     assert.deepEqual(g.full, []);
     assert.ok(Math.max(...batches) <= 100);

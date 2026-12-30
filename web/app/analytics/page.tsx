@@ -2,11 +2,8 @@
 
 import React, { useCallback, useEffect, useState } from 'react';
 import './analytics.css';
-import SnapshotTab from './tabs/SnapshotTab';
 import OverviewTab from './tabs/OverviewTab';
 import TrafficTab from './tabs/TrafficTab';
-import FunnelTab from './tabs/FunnelTab';
-import BehaviorTab from './tabs/BehaviorTab';
 import CampaignsTab from './tabs/CampaignsTab';
 import AiGeoTab from './tabs/AiGeoTab';
 import SeoPulseTab from './tabs/SeoPulseTab';
@@ -34,24 +31,23 @@ import ArticlesTab from './tabs/ArticlesTab';
 // distributor ui_kit patterns; tokens only, no hardcoded hex.
 // =============================================================================
 
+// Owner 2026-12-30: streamlined from 9 tabs to 5 daily-decision tabs.
+// AI & Search promoted to #2 right beside Overview; Traffic & Campaigns
+// combined; rarely opened Snapshot/Funnel/Behavior tabs retired from top bar.
 const TABS = [
-  { id: 'snapshot', label: 'Snapshot', src: 'GA4 (map, realtime, language)' },
   { id: 'overview', label: 'Overview', src: 'GA4 + D1 orders' },
-  { id: 'traffic', label: 'Traffic & Sources', src: 'GA4 + Metrika (RU)' },
-  { id: 'funnel', label: 'Funnel', src: 'GA4 events' },
-  { id: 'behavior', label: 'Behavior', src: 'Clarity' },
-  { id: 'campaigns', label: 'Campaigns', src: 'Direct + Ads' },
-  { id: 'ai-geo', label: 'AI / GEO', src: 'Cloudflare crawlers + Ubersuggest' },
+  { id: 'ai-geo', label: 'AI & Search', src: 'Google AI Search + Cloudflare crawlers + Ubersuggest' },
   { id: 'seo-pulse', label: 'Search & Sales RU', src: 'Jurgen daily run · Yandex Webmaster + Metrika' },
+  { id: 'traffic', label: 'Traffic & Ads', src: 'GA4 + Metrika + Direct + Ads' },
   { id: 'articles', label: 'Articles', src: 'Publication ledger' },
 ] as const;
 
 type TabId = (typeof TABS)[number]['id'];
 
 export default function AnalyticsPage() {
-  const [active, setActive] = useState<TabId>('snapshot');
+  const [active, setActive] = useState<TabId>('overview');
   // Tabs stay mounted once visited — no refetch flash when switching back.
-  const [visited, setVisited] = useState<Set<TabId>>(() => new Set<TabId>(['snapshot']));
+  const [visited, setVisited] = useState<Set<TabId>>(() => new Set<TabId>(['overview']));
 
   const activate = useCallback((id: TabId) => {
     setActive(id);
@@ -107,34 +103,27 @@ export default function AnalyticsPage() {
           </button>
         ))}
         <span className="wa-kbd-hint" aria-hidden="true">
-          <kbd>1</kbd>–<kbd>9</kbd> switch tabs
+          <kbd>1</kbd>–<kbd>5</kbd> switch tabs
         </span>
       </div>
 
       {/* Panels stay mounted once visited; only the active one is shown. */}
-      <div style={{ display: active === 'snapshot' ? 'block' : 'none' }}>
-        {visited.has('snapshot') && <SnapshotTab />}
-      </div>
       <div style={{ display: active === 'overview' ? 'block' : 'none' }}>
         {visited.has('overview') && <OverviewTab />}
-      </div>
-      <div style={{ display: active === 'traffic' ? 'block' : 'none' }}>
-        {visited.has('traffic') && <TrafficTab />}
-      </div>
-      <div style={{ display: active === 'funnel' ? 'block' : 'none' }}>
-        {visited.has('funnel') && <FunnelTab />}
-      </div>
-      <div style={{ display: active === 'behavior' ? 'block' : 'none' }}>
-        {visited.has('behavior') && <BehaviorTab />}
-      </div>
-      <div style={{ display: active === 'campaigns' ? 'block' : 'none' }}>
-        {visited.has('campaigns') && <CampaignsTab />}
       </div>
       <div style={{ display: active === 'ai-geo' ? 'block' : 'none' }}>
         {visited.has('ai-geo') && <AiGeoTab />}
       </div>
       <div style={{ display: active === 'seo-pulse' ? 'block' : 'none' }}>
         {visited.has('seo-pulse') && <SeoPulseTab />}
+      </div>
+      <div style={{ display: active === 'traffic' ? 'block' : 'none' }}>
+        {visited.has('traffic') && (
+          <div className="space-y-6">
+            <TrafficTab />
+            <CampaignsTab />
+          </div>
+        )}
       </div>
       <div style={{ display: active === 'articles' ? 'block' : 'none' }}>
         {visited.has('articles') && <ArticlesTab />}

@@ -7,7 +7,6 @@ import { getUser } from '@/lib/auth';
 import {
   getOperations,
   getPayments,
-  getSiteSeoMetrics,
   type Operation,
   type Payment,
 } from '@/lib/api';
@@ -33,33 +32,6 @@ function formatMoney(amount: number, currency: string): string {
     maximumFractionDigits: fractionDigits,
   });
 }
-
-function formatSeoNumber(n: number): string {
-  if (!Number.isFinite(n)) return '—';
-  if (Math.abs(n) >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
-  if (Math.abs(n) >= 10_000) return `${Math.round(n / 1_000)}k`;
-  return Math.round(n).toLocaleString('en-US');
-}
-
-type SiteSeoMetrics = {
-  domain: string;
-  domain_authority: number;
-  backlinks: number;
-  ref_domains: number;
-  organic_traffic: number;
-  updated_at: number;
-  source: string;
-};
-
-const SEO_SEED: SiteSeoMetrics = {
-  domain: 'dasexperten.com',
-  domain_authority: 11,
-  backlinks: 1093,
-  ref_domains: 328,
-  organic_traffic: 124,
-  updated_at: 0,
-  source: 'seed',
-};
 
 // =============================================================================
 // Status chip
@@ -129,7 +101,6 @@ function StatusChip({ status }: { status: string }) {
 export default function HomeDashboard() {
   const [operations, setOperations] = useState<Operation[]>([]);
   const [payments, setPayments] = useState<Payment[]>([]);
-  const [seo, setSeo] = useState<SiteSeoMetrics | null>(null);
   const [loading, setLoading] = useState(true);
   const [greetName, setGreetName] = useState('');
   const [greetWord, setGreetWord] = useState('Guten Tag');
@@ -146,17 +117,12 @@ export default function HomeDashboard() {
   useEffect(() => {
     const fetchAll = async () => {
       try {
-        const [opsRes, paysRes, seoRes] = await Promise.all([
+        const [opsRes, paysRes] = await Promise.all([
           getOperations({ compact: true }),
           getPayments(),
-          getSiteSeoMetrics(),
         ]);
         if (opsRes.success && opsRes.result) setOperations(opsRes.result.operations);
         if (paysRes.success && paysRes.result) setPayments(paysRes.result.payments);
-        if (seoRes.success && seoRes.result) setSeo(seoRes.result);
-        else setSeo(SEO_SEED);
-      } catch {
-        setSeo(SEO_SEED);
       } finally {
         setLoading(false);
       }
@@ -165,7 +131,7 @@ export default function HomeDashboard() {
   }, []);
 
   // ---------------------------------------------------------------------------
-  // Headline KPIs = SEO snapshot (same 4-card design); tables use ops/payments
+  // Tables use ops/payments; headline Search & AI Pulse sits above.
   // ---------------------------------------------------------------------------
   const activeOps = operations.filter((o) => o.status !== 'cancelled');
 
@@ -176,12 +142,6 @@ export default function HomeDashboard() {
   const recentPayments = [...payments]
     .sort((a, b) => b.payment_date - a.payment_date)
     .slice(0, 3);
-
-  const m = seo ?? SEO_SEED;
-  const seoAsOf =
-    m.updated_at > 0
-      ? new Date(m.updated_at * 1000).toISOString().slice(0, 10)
-      : 'snapshot';
 
   // ---------------------------------------------------------------------------
   return (
@@ -209,42 +169,8 @@ export default function HomeDashboard() {
         </h1>
       </div>
 
-      <HomePulseBlock
-        title="SEO"
-        asOf={loading ? 'Loading…' : `as of ${seoAsOf}`}
-      >
-        <div className="grid grid-cols-4 gap-4 dx-metrics-grid">
-          <MetricCard
-            label="Domain authority"
-            short="DA"
-            value={String(m.domain_authority)}
-            tone="default"
-            loading={loading}
-          />
-          <MetricCard
-            label="Backlinks"
-            short="Backlinks"
-            value={loading ? '—' : formatSeoNumber(m.backlinks)}
-            tone="default"
-            loading={loading}
-          />
-          <MetricCard
-            label="Referring domains"
-            short="Ref. domains"
-            value={loading ? '—' : formatSeoNumber(m.ref_domains)}
-            tone="default"
-            loading={loading}
-          />
-          <MetricCard
-            label="Organic traffic"
-            short="Traffic"
-            value={loading ? '—' : formatSeoNumber(m.organic_traffic)}
-            tone="default"
-            loading={loading}
-          />
-        </div>
-      </HomePulseBlock>
-
+      {/* Owner 2026-12-30: slow Ubersuggest SEO cards moved out of Home (still
+          available in Analytics -> AI & Search). Search & AI Pulse leads. */}
       <AiVisibilityOverview />
 
       <div className="dx-eyebrow-rot">Остальные показатели</div>
@@ -420,99 +346,6 @@ export default function HomeDashboard() {
 // =============================================================================
 // Sub-components
 // =============================================================================
-function HomePulseBlock({
-  title,
-  asOf,
-  children,
-}: {
-  title: string;
-  asOf: string;
-  children: ReactNode;
-}) {
-  return (
-    <section>
-      <div
-        className="overflow-hidden"
-        style={{ border: '1px solid var(--border-subtle)', borderRadius: 'var(--radius-lg)', background: 'var(--paper)' }}
-      >
-        <div
-          style={{
-            height: '4px',
-            background:
-              'linear-gradient(90deg, var(--brand-schwarz) 0 33.33%, var(--brand-rot) 33.33% 66.66%, var(--brand-gold) 66.66% 100%)',
-          }}
-        />
-        <div style={{ padding: '20px 24px 24px' }}>
-          <div className="flex items-baseline justify-between" style={{ marginBottom: '16px' }}>
-            <div className="dx-eyebrow-rot">{title}</div>
-            <span style={{ fontSize: '11px', color: 'var(--fg-3)' }}>{asOf}</span>
-          </div>
-          {children}
-        </div>
-      </div>
-    </section>
-  );
-}
-
-function MetricCard({
-  label,
-  short,
-  value,
-  tone,
-  loading,
-}: {
-  label: string;
-  short?: string;
-  value: string;
-  tone: 'default' | 'rot' | 'muted';
-  loading: boolean;
-}) {
-  const valueColor =
-    tone === 'rot' ? 'var(--brand-rot)' :
-    tone === 'muted' ? 'var(--fg-3)' :
-    'var(--fg-1)';
-
-  return (
-    <div
-      style={{
-        backgroundColor: 'var(--paper)',
-        border: '1px solid var(--border-hairline)',
-        borderRadius: 'var(--radius-md)',
-        padding: '20px 22px',
-        position: 'relative',
-        overflow: 'hidden',
-        display: 'flex',
-        flexDirection: 'column',
-        height: '100%',
-      }}
-    >
-      {/* Two lines are reserved for the label whether it needs them or not, so
-          every figure in the row starts at the same height. A one-line label
-          next to a two-line one is what knocked the numbers out of line. */}
-      <div
-        className="dx-metric-label"
-        style={{ color: 'var(--fg-2)', lineHeight: 1.25, minHeight: '2.5em' }}
-      >
-        <span className="dx-label-full">{label}</span>
-        <span className="dx-label-short">{short || label}</span>
-      </div>
-      <div
-        className="dx-num dx-metric-value"
-        style={{
-          fontFamily: 'var(--font-display)',
-          fontSize: 'clamp(24px, 7vw, 40px)',
-          fontWeight: 900,
-          lineHeight: 1.05,
-          color: valueColor,
-          marginTop: '12px',
-        }}
-      >
-        {loading ? <Loader2 className="h-7 w-7 animate-spin inline-block" style={{ color: 'var(--fg-3)' }} /> : value}
-      </div>
-    </div>
-  );
-}
-
 function SectionHeader({
   title,
   subtitle,

@@ -4,6 +4,7 @@ import {gmailSession,gmailMessage,gmailSummary,gmailBody} from './lib/gmail-clie
 import {gmailRequest,workspaceAccounts} from './lib/google-workspace';
 import {mailArchiveEnv} from './lib/mail-archive-recovery';
 import {wbRequest} from './lib/wb-gateway';
+// @ts-expect-error plain JS module
 import {readBridgeMail,parseOzonChannel,OZON_CHANNEL} from './lib/online-daily-sources.mjs';
 import {dayKey,safe,relevant,sensitive,plainMail,renderReport} from './lib/online-daily.mjs';
 
@@ -52,12 +53,13 @@ async function collectMail(env:Env,at:number){
  const seen=new Set<string>();const unique=mails.sort((a,b)=>b.at.localeCompare(a.at)).filter(m=>{const key=`${m.from}|${m.subject}|${m.at.slice(0,16)}`;if(seen.has(key))return false;seen.add(key);return true;});
  return {mails:unique,coverage};
 }
-async function ozonChannel(at:number){
+type OzonNews={name:string;ok:boolean;url:string;text?:string;reason?:string};
+async function ozonChannel(at:number):Promise<OzonNews>{
  const r=await fetch(OZON_CHANNEL,{signal:AbortSignal.timeout(20000)});if(!r.ok)throw Error('unavailable');
  const posts=parseOzonChannel(await r.text(),new Date(at-48*3600000).toISOString(),at);if(!posts)throw Error('dated_news_not_verified');
- return {name:'Новости Ozon',ok:true,url:OZON_CHANNEL,text:safe(posts.map(p=>`${p.at!.slice(0,10)}: ${p.text}`).join('\n')||'Новых публикаций за 48 часов нет.',24000)};
+ return {name:'Новости Ozon',ok:true,url:OZON_CHANNEL,text:safe(posts.map((p:{at:string;text:string})=>`${p.at.slice(0,10)}: ${p.text}`).join('\n')||'Новых публикаций за 48 часов нет.',24000)};
 }
-async function officialNews(at:number){
+async function officialNews(at:number):Promise<OzonNews>{
  const url='https://seller.ozon.ru/media/news/';
  try{const r=await fetch(url,{signal:AbortSignal.timeout(20000)});if(!r.ok)throw Error('unavailable');const html=await r.text();
   if(/captcha|access denied|доступ ограничен|verify you are human/i.test(html))throw Error('blocked');

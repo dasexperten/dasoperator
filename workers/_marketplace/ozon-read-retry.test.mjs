@@ -70,3 +70,16 @@ test('each retry receives a fresh timeout signal', async () => {
   assert.equal(signals.length, 2);
   assert.notEqual(signals[0], signals[1]);
 });
+
+test('a repeated short Retry-After still backs off', async () => {
+  const sleeps = [];
+  const { response } = await fetchOzonRead('https://api-seller.ozon.ru/v1/analytics/stocks', {}, {
+    attempts: 5,
+    spacingMs: 0,
+    sleep: async (ms) => sleeps.push(ms),
+    fetchImpl: async () => new Response('limited', { status: 429, headers: { 'Retry-After': '1' } }),
+    now: () => 0,
+  });
+  assert.equal(response.status, 429);
+  assert.deepEqual(sleeps, [2000, 4000, 8000, 16000]);
+});

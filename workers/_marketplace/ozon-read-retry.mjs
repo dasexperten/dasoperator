@@ -51,7 +51,9 @@ export async function fetchOzonRead(url, init, options = {}) {
     if (!retryable || attempt === attempts) return { response, attempts: attempt };
 
     const requested = retryAfterMilliseconds(response.headers, now());
-    const delayMs = requested ?? fallbackBackoffMilliseconds(attempt);
+    // Retry-After is a minimum. Ozon keeps answering "1 s" while the shared limit is
+    // still busy, so obeying it alone burns every attempt in a few seconds.
+    const delayMs = Math.max(requested ?? 0, fallbackBackoffMilliseconds(attempt));
     console.warn(`[ozon-read] ${path} HTTP ${response.status}; retry ${attempt + 1}/${attempts} in ${delayMs}ms`);
     await response.arrayBuffer().catch(() => undefined);
     await sleep(delayMs);

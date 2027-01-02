@@ -21,6 +21,11 @@ export type AiCrawlerTile = {
   allowed_n: number;
   referrals: number;
   bytes?: number;
+  pages?: number;
+  ai_surface?: number;
+  infected?: boolean;
+  infected_days?: number;
+  last_infected_day?: string;
 };
 
 export type AiCrawlersSnapshot = {
@@ -207,6 +212,24 @@ export default function AiGeoTab() {
                   <div style={{ fontSize: 10, color: 'var(--fg-3)', marginTop: 4 }}>
                     referrals <b>{t.referrals}</b>
                   </div>
+                  {t.infected && (
+                    <div
+                      title={t.last_infected_day ? `took the AI surface on ${t.last_infected_day}` : 'took the AI surface'}
+                      style={{
+                        display: 'inline-block', marginTop: 8, fontSize: 10, fontWeight: 900,
+                        letterSpacing: '.06em', textTransform: 'uppercase',
+                        color: 'var(--brand-rot)', border: '1px solid var(--brand-rot)',
+                        borderRadius: 999, padding: '2px 8px',
+                      }}
+                    >
+                      infected{t.infected_days ? ` · ${t.infected_days}d` : ''}
+                    </div>
+                  )}
+                  {t.pages != null && (
+                    <div style={{ fontSize: 10, color: 'var(--fg-3)', marginTop: 4 }}>
+                      pages <b>{fmtCompact(t.pages)}</b>{t.ai_surface ? <> · AI surface <b>{t.ai_surface}</b></> : null}
+                    </div>
+                  )}
                 </div>
               ))}
             </div>

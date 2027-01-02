@@ -1003,6 +1003,11 @@ export interface AiCrawlerTile {
   allowed_n: number;
   referrals: number;
   bytes?: number;
+  pages?: number;
+  ai_surface?: number;
+  infected?: boolean;
+  infected_days?: number;
+  last_infected_day?: string;
 }
 
 export interface AiCrawlersSnapshot {

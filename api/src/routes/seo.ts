@@ -38,6 +38,14 @@ export type AiCrawlerTile = {
   allowed_n: number;
   referrals: number;
   bytes?: number;
+  /** HTML pages fetched in the window (Cloudflare UA pull). */
+  pages?: number;
+  /** Times the bot fetched an AI surface: llms.txt, .md, products.json, /mcp. */
+  ai_surface?: number;
+  /** Infection state: the bot took the AI surface at least once in the window. */
+  infected?: boolean;
+  infected_days?: number;
+  last_infected_day?: string;
 };
 
 export type AiCrawlersSnapshot = {
@@ -223,7 +231,12 @@ seo.post('/ai-crawlers', async (c) => {
       allowed: String(t.allowed ?? t.allowed_n ?? 0),
       allowed_n: Number(t.allowed_n ?? t.allowed ?? 0) || 0,
       referrals: Number(t.referrals ?? 0) || 0,
-      bytes: t.bytes != null ? Number(t.bytes) : undefined,
+      ...(t.bytes != null ? { bytes: Number(t.bytes) } : {}),
+      ...(t.pages != null ? { pages: Number(t.pages) || 0 } : {}),
+      ...(t.ai_surface != null ? { ai_surface: Number(t.ai_surface) || 0 } : {}),
+      ...(typeof t.infected === 'boolean' ? { infected: t.infected } : {}),
+      ...(t.infected_days != null ? { infected_days: Number(t.infected_days) || 0 } : {}),
+      ...(t.last_infected_day ? { last_infected_day: String(t.last_infected_day) } : {}),
     })),
     crawlers_detail: Array.isArray(body.crawlers_detail)
       ? body.crawlers_detail.map((d) => ({

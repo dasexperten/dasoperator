@@ -27,6 +27,9 @@ const WB_WH_CREATE = "https://seller-analytics-api.wildberries.ru/api/v1/warehou
 const OZ_PRODUCT_LIST = "https://api-seller.ozon.ru/v3/product/list";
 const OZ_PRODUCT_INFO = "https://api-seller.ozon.ru/v3/product/info/list";
 const OZ_CLUSTER_STOCKS = "https://api-seller.ozon.ru/v1/analytics/stocks";
+// 02.01.2027: при паузах 2,5 с этот метод пропустил 6 запросов из 18, остальное 429 и 500
+// вперемешку. Отказ случаен, поэтому решает число попыток, а не длина паузы.
+export const CLUSTER_STOCKS_RETRY = { attempts: 20, maxDelayMs: 8000 };
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -175,12 +178,12 @@ export function aggregateOzonClusterRows(items) {
   return { agg, clusters, skipped };
 }
 
-async function ozonJson(url, headers, body, timeout = 28000) {
+async function ozonJson(url, headers, body, timeout = 28000, retry = {}) {
   const { response: r, attempts } = await fetchOzonRead(url, {
     method: "POST",
     headers,
     body: JSON.stringify(body),
-  }, { timeoutMs: timeout });
+  }, { ...retry, timeoutMs: timeout });
   if (!r.ok) {
     const path = url.replace("https://api-seller.ozon.ru", "");
     const retryAfter = retryAfterMilliseconds(r.headers);
@@ -243,7 +246,7 @@ export async function syncOzonClusterStocks(env, headers) {
 
     const items = [];
     for (let i = 0; i < skus.length; i += 100) {
-      const d = await ozonJson(OZ_CLUSTER_STOCKS, headers, { skus: skus.slice(i, i + 100) });
+      const d = await ozonJson(OZ_CLUSTER_STOCKS, headers, { skus: skus.slice(i, i + 100) }, 28000, CLUSTER_STOCKS_RETRY);
       items.push(...(d?.items || []));
     }
 

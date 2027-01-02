@@ -83,3 +83,22 @@ test('a repeated short Retry-After still backs off', async () => {
   assert.equal(response.status, 429);
   assert.deepEqual(sleeps, [2000, 4000, 8000, 16000]);
 });
+
+test('random refusals of analytics/stocks are outlasted with short capped pauses', async () => {
+  const { CLUSTER_STOCKS_RETRY } = await import('./erp-stocks-sync.mjs');
+  const sleeps = [];
+  let calls = 0;
+  const { response, attempts } = await fetchOzonRead('https://api-seller.ozon.ru/v1/analytics/stocks', {}, {
+    ...CLUSTER_STOCKS_RETRY,
+    spacingMs: 0,
+    sleep: async (ms) => sleeps.push(ms),
+    fetchImpl: async () => ++calls < 15
+      ? new Response('no', { status: calls % 4 ? 429 : 500, headers: calls % 4 ? { 'Retry-After': '1' } : {} })
+      : new Response('{}', { status: 200 }),
+    now: () => 0,
+  });
+  assert.equal(response.status, 200);
+  assert.equal(attempts, 15);
+  assert.equal(Math.max(...sleeps), 8000);
+  assert.ok(sleeps.reduce((a, b) => a + b, 0) < 120_000);
+});

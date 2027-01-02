@@ -121,11 +121,19 @@ test('a healthy Instagram timer cannot mask failed or unverified reply processin
 
 test('online daily read-back returns the persisted report and receipt, not a health claim', async () => {
   let key;
-  const stored={state:'sent',message_id:42,complete:false,evidence:{coverage:[{name:'WB',ok:false}]}};
-  const DB={prepare(){return{bind(v){key=v;return this;},first:async()=>({value:JSON.stringify(stored)})}}};
-  const response=await route.request('/online-daily?date=2026-11-13',{}, {DB});
+  const stored={state:'sent',message_id:42,complete:false,text:'quoted mail',evidence:{coverage:[{name:'WB',ok:false}],mail:[{subject:'Claim letter'}]}};
+  const session={token:'valid-session-token',expires_at:Date.now()+60000,id:'u',name:'U',role:'admin',active:1,permissions:'{}'};
+  const DB={prepare(sql){const login=sql.includes('FROM sessions');return{bind(v){this.v=v;if(!login)key=v;return this;},
+    async first(){return login?(this.v===session.token?session:null):{value:JSON.stringify(stored)};}}}};
+  const ask=(headers={})=>route.request('/online-daily?date=2026-11-13',{headers},{DB});
+  const response=await ask({Authorization:'Bearer valid-session-token'});
   assert.equal(response.status,200);assert.equal(key,'online-daily:2026-11-13');
   assert.deepEqual((await response.json()).result,stored);
+  for(const headers of [{}, {Authorization:'Bearer some-unknown-token-value'}]){
+    const body=await (await ask(headers)).text();
+    assert.doesNotMatch(body,/Claim letter|quoted mail/);
+    assert.deepEqual(JSON.parse(body).result.evidence.coverage,stored.evidence.coverage);
+  }
 });
 test('online daily missing report and malformed date remain explicit',async()=>{
  const DB={prepare(){return{bind(){return this;},first:async()=>null}}};

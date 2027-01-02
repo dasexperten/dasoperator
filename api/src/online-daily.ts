@@ -4,6 +4,7 @@ import {gmailSession,gmailMessage,gmailSummary,gmailBody} from './lib/gmail-clie
 import {gmailRequest,workspaceAccounts} from './lib/google-workspace';
 import {mailArchiveEnv} from './lib/mail-archive-recovery';
 import {wbRequest} from './lib/wb-gateway';
+import {readBridgeMail,parseOzonChannel,OZON_CHANNEL} from './lib/online-daily-sources.mjs';
 import {dayKey,safe,relevant,sensitive,plainMail,renderReport} from './lib/online-daily.mjs';
 
 type Mail={id:string;from:string;to:string;subject:string;at:string;text:string;attachments:number;source:string};
@@ -14,6 +15,14 @@ async function collectMail(env:Env,at:number){
  const accounts=[...new Set(['dasexperten@gmail.com',...workspaceAccounts(env).map(a=>a.email).filter(a=>/^(?:sales|ozon|wb|finance|legal|eurasia|retail)@dasexperten\.(?:com|ru)$/.test(a))])];
  for(const account of accounts){try{
   const before=mails.length;
+  // The work Gmail has no Workspace grant; the bank timers read it through the same bridge (Owner 12.10.2026).
+  if(account==='dasexperten@gmail.com'){
+   for(const mail of await readBridgeMail(env.EMAILER,query,since)){
+    const text=plainMail(mail.text);if(sensitive(mail.subject+' '+text))continue;
+    mails.push({...mail,text,source:`https://mail.google.com/mail/?authuser=${encodeURIComponent(account)}#all/${mail.id}`});
+   }
+   coverage.push({name:account,ok:true,count:mails.length-before});continue;
+  }
   const {token}=await gmailSession(env,account);let pageToken:string|undefined;
   do{
    const params=new URLSearchParams({q:query,maxResults:'100'});if(pageToken)params.set('pageToken',pageToken);
@@ -43,13 +52,18 @@ async function collectMail(env:Env,at:number){
  const seen=new Set<string>();const unique=mails.sort((a,b)=>b.at.localeCompare(a.at)).filter(m=>{const key=`${m.from}|${m.subject}|${m.at.slice(0,16)}`;if(seen.has(key))return false;seen.add(key);return true;});
  return {mails:unique,coverage};
 }
-async function officialNews(){
+async function ozonChannel(at:number){
+ const r=await fetch(OZON_CHANNEL,{signal:AbortSignal.timeout(20000)});if(!r.ok)throw Error('unavailable');
+ const posts=parseOzonChannel(await r.text(),new Date(at-48*3600000).toISOString(),at);if(!posts)throw Error('dated_news_not_verified');
+ return {name:'Новости Ozon',ok:true,url:OZON_CHANNEL,text:safe(posts.map(p=>`${p.at!.slice(0,10)}: ${p.text}`).join('\n')||'Новых публикаций за 48 часов нет.',24000)};
+}
+async function officialNews(at:number){
  const url='https://seller.ozon.ru/media/news/';
  try{const r=await fetch(url,{signal:AbortSignal.timeout(20000)});if(!r.ok)throw Error('unavailable');const html=await r.text();
   if(/captcha|access denied|доступ ограничен|verify you are human/i.test(html))throw Error('blocked');
   const text=html.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi,' ').replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi,' ').replace(/<[^>]*>/g,' ').replace(/\s+/g,' ').trim();
   if(text.length<200||!/<time[^>]*datetime=|"datePublished"\s*:|"dateCreated"\s*:/i.test(html))throw Error('dated_news_not_verified');return {name:'Новости Ozon',ok:true,url,text:safe(text,24000)};
- }catch{return {name:'Новости Ozon',ok:false,url,reason:'официальная лента недоступна; письма проверяются отдельно'};}
+ }catch{try{return await ozonChannel(at);}catch{/* both official sources failed */}return {name:'Новости Ozon',ok:false,url,reason:'официальная лента недоступна; письма проверяются отдельно'};}
 }
 export async function onlineDaily(envRaw:Env,input:{at?:number;preview?:boolean}){
  const env=mailArchiveEnv(envRaw),at=Number.isSafeInteger(input.at)?input.at!:Date.now(),key=dayKey(at);
@@ -65,7 +79,7 @@ export async function onlineDaily(envRaw:Env,input:{at?:number;preview?:boolean}
   }
  }
  try{
- const collected=await collectMail(env,at),ozon=await officialNews();
+ const collected=await collectMail(env,at),ozon=await officialNews(at);
  collected.coverage.push({name:ozon.name,ok:ozon.ok,...(!ozon.ok?{reason:ozon.reason}:{})});
  const storedWb=await env.DB.prepare('SELECT value FROM crm_sync_state WHERE key=?').bind('online-daily:wb-source').first<{value:string}>();
  let wb=storedWb?JSON.parse(storedWb.value):null;

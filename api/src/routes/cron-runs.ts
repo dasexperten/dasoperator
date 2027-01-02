@@ -6,6 +6,7 @@
 
 import { Hono } from 'hono';
 import type { Env } from '../types';
+import { validateSession } from '../lib/auth';
 import { expectedFires } from '../lib/cron-expect';
 // @ts-expect-error plain JS module
 import { directSubscriptionConfigured } from '../lib/diana-direct-think.mjs';
@@ -25,7 +26,12 @@ route.get('/online-daily', async (c) => {
     return c.json({ success: false, error: 'valid_date_required' }, 400);
   const row = await c.env.DB.prepare('SELECT value FROM crm_sync_state WHERE key=?').bind(`online-daily:${date}`).first<{ value: string }>();
   if (!row) return c.json({ success: false, error: 'report_not_found' }, 404);
-  return c.json({ success: true, result: JSON.parse(row.value) });
+  const report = JSON.parse(row.value);
+  // The report quotes company mail. The gate over /api only observes, so this door checks the session itself.
+  const token = /^Bearer\s+(.+)$/i.exec(c.req.header('Authorization') ?? '')?.[1]?.trim();
+  if (token && await validateSession(c.env.DB, token)) return c.json({ success: true, result: report });
+  return c.json({ success: true, result: { state: report.state, complete: report.complete, message_id: report.message_id,
+    evidence: { coverage: report.evidence?.coverage ?? [] }, login_required_for: 'text, mail' } });
 });
 
 route.get('/promozon', async (c) => {
